@@ -5,7 +5,8 @@ import unittest
 
 from order_safety import (
     OrderSafetyError, init_order_guard, make_client_order_id,
-    reserve_order_intent, validate_market_order,
+    reserve_order_intent, validate_market_order, transition_order_intent,
+    mark_interrupted_intents_unknown,
 )
 
 
@@ -66,6 +67,33 @@ class OrderSafetyTests(unittest.TestCase):
                 validate_market_order(side="BUY", quote_amount=amount,
                     quote_free="100", base_free="0", symbol_filters=filters,
                     max_quote_amount="50")
+
+    def test_state_transitions_are_monotonic_and_terminal(self):
+        cid = make_client_order_id('signal-state')
+        reserve_order_intent(self.con, client_order_id=cid, symbol='BTCUSDT', side='BUY', quote_amount='15', created_at_ms=1000)
+        self.assertEqual(transition_order_intent(self.con, client_order_id=cid, new_state='submitted'), 'submitted')
+        self.assertEqual(transition_order_intent(self.con, client_order_id=cid, new_state='unknown'), 'unknown')
+        self.assertEqual(transition_order_intent(self.con, client_order_id=cid, new_state='reconciled'), 'reconciled')
+        with self.assertRaises(OrderSafetyError):
+            transition_order_intent(self.con, client_order_id=cid, new_state='submitted')
+
+    def test_restart_quarantines_interrupted_intents_without_retry(self):
+        old_id = make_client_order_id('signal-old')
+        new_id = make_client_order_id('signal-new')
+        reserve_order_intent(self.con, client_order_id=old_id, symbol='BTCUSDT', side='BUY', quote_amount='15', created_at_ms=1000)
+        reserve_order_intent(self.con, client_order_id=new_id, symbol='BTCUSDT', side='BUY', quote_amount='15', created_at_ms=5000)
+        self.assertEqual(mark_interrupted_intents_unknown(self.con, older_than_ms=2000), 1)
+        self.assertEqual(self.con.execute('SELECT state FROM order_intents WHERE client_order_id=?', (old_id,)).fetchone()[0], 'unknown')
+        self.assertEqual(self.con.execute('SELECT state FROM order_intents WHERE client_order_id=?', (new_id,)).fetchone()[0], 'reserved')
+        with self.assertRaises(OrderSafetyError):
+            transition_order_intent(self.con, client_order_id=old_id, new_state='submitted')
+
+    def test_unknown_intent_cannot_be_rearmed(self):
+        cid = make_client_order_id('signal-unknown')
+        reserve_order_intent(self.con, client_order_id=cid, symbol='BTCUSDT', side='BUY', quote_amount='15', created_at_ms=1000)
+        transition_order_intent(self.con, client_order_id=cid, new_state='unknown')
+        with self.assertRaises(OrderSafetyError):
+            transition_order_intent(self.con, client_order_id=cid, new_state='reserved')
 
     def test_non_finite_and_invalid_values_fail_closed(self):
         with self.assertRaises(OrderSafetyError):
