@@ -79,3 +79,10 @@
 - Added regression tests proving both automatic order paths remain blocked even when the ordinary master kill switch is temporarily set to false.
 - Manual `POST /orders/market` remains blocked with HTTP 423.
 - This is a fail-closed safety barrier, not a substitute for implementing reconciliation. Do not change the hard gate to true until order/fill history, partial fills, commissions, uncertain submissions, account balances, durable persistence, and restart recovery are reconciled and tested.
+
+
+## Partial-fill execution hardening (2026-12-05)
+- Automatic BUY and SELL bookkeeping now accepts only a terminal `FILLED` response with positive executed quantity and quote quantity.
+- `PARTIALLY_FILLED`, non-terminal, zero-fill, and malformed amount responses remain unresolved and do not update local position/trade records as completed orders.
+- Added four regression tests for fully filled, partial, zero-fill, and malformed responses.
+- This is an additional fail-closed guard. It does not implement fill-history reconciliation, and the hard order-execution gate remains disabled.
