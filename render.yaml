@@ -9,6 +9,8 @@ services:
         value: testnet
       - key: AUTO_TRADE
         value: "false"
+      - key: TRADING_KILL_SWITCH
+        value: "true"
       - key: LIVE_TRADING_ENABLED
         value: "false"
       - key: SYMBOL

@@ -5,9 +5,11 @@ on:
     branches:
       - production-foundation
       - feature/ema-risk-managed-testnet
+      - hardening-kill-switch-2026-12-05
   pull_request:
     branches:
       - production-foundation
+      - feature/ema-risk-managed-testnet
 
 jobs:
   validate:
@@ -19,4 +21,5 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r requirements.txt
       - run: python -m compileall -q app.py
+      - run: python -m unittest discover -s tests -v
       - run: python -c "import app; assert any(r.path == '/strategy/preview' for r in app.app.routes)"

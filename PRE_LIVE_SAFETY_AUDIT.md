@@ -1,0 +1,47 @@
+# Pre-live safety audit — 2026-12-05
+
+## Decision
+**NO-GO for unattended live trading.** This audit branch is documentation-only. It does not change the deployed Render service and does not enable live trading.
+
+## Verified deployment state
+- Render service: `binance-spot-trading-bot`
+- Deployed branch: `production-foundation`
+- Render plan: Free, one instance, Frankfurt
+- Auto-deploy: enabled on commits to the configured branch
+- Latest inspected deployment: live; deployment completed successfully
+- Runtime logs show application startup and successful HTTP 200 responses for `/health`, `/status`, and `/docs`.
+- No Binance account authentication or order execution has been proven by these checks.
+- Render service configuration reports an empty health-check path, despite `render.yaml` declaring `/health`; verify this discrepancy in Render before relying on health-based deploy gating.
+
+## Code reviewed on `feature/ema-risk-managed-testnet`
+- EMA 9/21 crossover entry/exit logic exists.
+- Stop-loss and take-profit checks exist.
+- Daily realized-loss threshold blocks new entries.
+- Live mode and automatic trading default to disabled.
+- Dockerfile and pinned Python dependencies exist.
+- CI workflow currently checks Python compilation and route import, not trading correctness.
+
+## Blocking defects before any live or unattended use
+1. **Ephemeral state:** strategy position, trade history, and candle marker are stored in local SQLite. A free Render web service has no durable disk configured. Restart/redeploy can lose state and the bot may no longer know an exchange position exists.
+2. **No exchange reconciliation:** startup does not reconcile the local position against Binance balances, open orders, and recent fills.
+3. **Partial fills:** the sell path deletes the local position after a sell response without proving the entire tracked position was closed. Partial fills can leave untracked exposure.
+4. **Uncertain order outcomes:** a network timeout after Binance accepted an order can lead to a retry without idempotent client order IDs and reconciliation.
+5. **Fees and PnL:** realized PnL is approximate and does not fully account for commissions, quote-asset conversions, slippage, or all fill details. Daily loss enforcement therefore is not a hard verified loss cap.
+6. **Position sizing and filters:** minimum notional, quantity precision, and exchange-specific filters need consistent validation on both entry and exit. Current logic does not robustly handle every symbol/quote asset.
+7. **Risk execution gaps:** stop-loss is polling-based and may execute materially below the configured threshold during fast markets, outages, or sleeping instances.
+8. **Strategy validation:** EMA crossover parameters have not been backtested with fees/slippage or forward-tested over a meaningful Testnet period. No profitability claim is supported.
+9. **Operational controls:** no verified alerting, emergency kill switch, stale-data guard, or robust restart recovery has been demonstrated.
+
+## Required gates
+- Keep `TRADING_MODE=testnet`, `AUTO_TRADE=false`, and `LIVE_TRADING_ENABLED=false` until all gates pass.
+- Move state to durable storage and test restart/redeploy recovery.
+- Add Binance order/fill reconciliation and unique client order IDs.
+- Handle partial fills, commissions, dust balances, and exchange filters.
+- Enforce daily loss using reconciled net PnL and fees; add a global trading kill switch.
+- Add stale market-data and API-outage protections plus operator alerts.
+- Add automated unit/integration tests for duplicate submissions, timeouts, partial fills, restart recovery, loss-limit boundaries, and symbol filters.
+- Run Testnet for an extended period and review every order and position manually.
+- Only then consider a separate, explicitly reviewed live deployment. API keys must be Spot-trading-only with withdrawals disabled and must remain in Render secret settings, never GitHub.
+
+## Scope of this commit
+Documentation only. No secrets, API keys, environment values, service settings, or trading behavior are changed.
