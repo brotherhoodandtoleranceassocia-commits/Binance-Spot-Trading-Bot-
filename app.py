@@ -5,6 +5,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
+from strategy import completed_candle_closes, ema
 
 MODE = os.getenv("TRADING_MODE", "testnet").lower()
 SYMBOL = os.getenv("SYMBOL", "BTCUSDT").upper()
@@ -66,15 +67,12 @@ async def market_snapshot():
         exchange("GET", "/api/v3/ticker/price", {"symbol": SYMBOL}),
         exchange("GET", "/api/v3/klines", {"symbol": SYMBOL, "interval": "5m", "limit": 30})
     )
-    closes = [float(c[4]) for c in candles]
-    def ema(values, period):
-        alpha = 2 / (period + 1)
-        result = values[0]
-        for value in values[1:]:
-            result = alpha * value + (1 - alpha) * result
-        return result
+    closes, last_closed_at = completed_candle_closes(candles, int(time.time() * 1000))
+    if len(closes) < 22:
+        raise HTTPException(503, "Not enough completed candles for indicators")
     return {"symbol": SYMBOL, "price": float(ticker["price"]), "ema9": ema(closes[-9:], 9),
-            "ema21": ema(closes[-21:], 21), "candle_close_ms": candles[-1][6]}
+            "ema21": ema(closes[-21:], 21), "candle_close_ms": last_closed_at}
+
 
 async def trading_loop():
     # Intentionally observation-only until a strategy and risk profile are explicitly configured.
