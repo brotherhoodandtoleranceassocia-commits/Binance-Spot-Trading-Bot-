@@ -32,7 +32,7 @@ class OrderJournalTests(unittest.TestCase):
         self.journal.transition('bot-btc-001', 'submitting')
         self.journal.transition('bot-btc-001', 'unknown')
         record = self.journal.transition('bot-btc-001', 'partially_filled',
-                                         exchange_order_id='12345', filled_quantity='0.0004')
+                                         exchange_order_id='12345', filled_quantity='0.0004', exchange_confirmed=True)
         self.assertEqual(record.status, 'partially_filled')
         self.assertEqual(record.exchange_order_id, '12345')
 

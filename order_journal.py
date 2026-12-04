@@ -10,7 +10,7 @@ STATUSES = {
 }
 TERMINAL = {'filled', 'canceled', 'rejected'}
 TRANSITIONS = {
-    'intent': {'submitting', 'rejected', 'unknown'},
+    'intent': {'submitting', 'rejected'},
     'submitting': {'submitted', 'partially_filled', 'filled', 'rejected', 'unknown'},
     'submitted': {'partially_filled', 'filled', 'canceled', 'rejected', 'unknown'},
     'partially_filled': {'partially_filled', 'filled', 'canceled', 'unknown'},
@@ -101,7 +101,7 @@ class OrderJournal:
     def transition(self, client_order_id: str, new_status: str, *,
                    exchange_order_id: str | None = None,
                    filled_quantity: str | None = None,
-                   average_price: str | None = None) -> OrderRecord:
+                   average_price: str | None = None,\n                   exchange_confirmed: bool = False) -> OrderRecord:
         if new_status not in STATUSES:
             raise ValueError(f'unsupported order status: {new_status}')
         now = self._now()
@@ -112,7 +112,7 @@ class OrderJournal:
             if row is None:
                 raise KeyError(client_order_id)
             old_status = row[0]
-            if new_status not in TRANSITIONS[old_status]:
+            if old_status == 'unknown' and not exchange_confirmed:\n                raise ValueError('unknown outcome requires exchange_confirmed=True after querying Binance')\n            if new_status not in TRANSITIONS[old_status]:
                 raise ValueError(f'invalid order transition: {old_status} -> {new_status}')
             db.execute('''UPDATE order_journal SET status=?,
                 exchange_order_id=COALESCE(?, exchange_order_id),
