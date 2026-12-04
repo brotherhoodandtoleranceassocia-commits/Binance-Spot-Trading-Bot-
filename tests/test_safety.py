@@ -15,6 +15,19 @@ class SafetyTests(unittest.TestCase):
     def test_floor_step_exact_multiple(self):
         self.assertEqual(app.floor_step(Decimal("2.50"), Decimal("0.25")), Decimal("2.50"))
 
+    def test_floor_step_rejects_zero_step(self):
+        with self.assertRaises(ValueError):
+            app.floor_step(Decimal("1"), Decimal("0"))
+
+    def test_buy_size_meets_market_minimums(self):
+        self.assertTrue(app.buy_size_is_valid("15", "60000", "0.00001", "0.0001", "5"))
+
+    def test_buy_size_rejects_quote_minimum(self):
+        self.assertFalse(app.buy_size_is_valid("4.99", "60000", "0.00001", "0.00001", "5"))
+
+    def test_buy_size_rejects_quantity_minimum(self):
+        self.assertFalse(app.buy_size_is_valid("5", "60000", "0.001", "0.001", "5"))
+
     def test_kill_switch_defaults_to_enabled(self):
         self.assertTrue(app.TRADING_KILL_SWITCH)
 
