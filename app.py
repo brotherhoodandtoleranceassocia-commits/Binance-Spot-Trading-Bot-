@@ -585,6 +585,10 @@ async def account(x_admin_token: str = Header(default="")):
 @app.post("/orders/market")
 async def market_order(order: OrderRequest, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
+    # Manual orders currently bypass the bot's fill-to-position accounting.
+    # Keep this endpoint fail-closed until manual fills, fees, partial fills,
+    # and restart-safe reconciliation are implemented end-to-end.
+    raise HTTPException(423, "Manual orders are disabled until full fill reconciliation is implemented")
     side = order.side.upper()
     if side not in ("BUY", "SELL"):
         raise HTTPException(400, "side must be BUY or SELL")
