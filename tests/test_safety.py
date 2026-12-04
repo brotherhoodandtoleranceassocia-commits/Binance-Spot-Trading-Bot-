@@ -227,5 +227,28 @@ class ExecutionGateTests(unittest.IsolatedAsyncioTestCase):
             app.TRADING_KILL_SWITCH = old
 
 
+class OrderFillStatusTests(unittest.TestCase):
+    def test_fully_filled_order_is_accepted(self):
+        self.assertTrue(app.order_is_fully_filled({
+            "status": "FILLED", "executedQty": "0.01", "cummulativeQuoteQty": "600"
+        }))
+
+    def test_partially_filled_order_is_not_treated_as_complete(self):
+        self.assertFalse(app.order_is_fully_filled({
+            "status": "PARTIALLY_FILLED", "executedQty": "0.005",
+            "cummulativeQuoteQty": "300"
+        }))
+
+    def test_zero_fill_is_rejected(self):
+        self.assertFalse(app.order_is_fully_filled({
+            "status": "FILLED", "executedQty": "0", "cummulativeQuoteQty": "0"
+        }))
+
+    def test_malformed_fill_amount_is_rejected(self):
+        self.assertFalse(app.order_is_fully_filled({
+            "status": "FILLED", "executedQty": "invalid", "cummulativeQuoteQty": "10"
+        }))
+
+
 if __name__ == "__main__":
     unittest.main()
