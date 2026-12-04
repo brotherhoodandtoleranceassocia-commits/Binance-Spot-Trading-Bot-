@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#06142e"/><stop offset=".55" stop-color="#073b83"/><stop offset="1" stop-color="#031025"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0.9" y2="1"><stop stop-color="#fff4a6"/><stop offset=".25" stop-color="#ffd43b"/><stop offset=".7" stop-color="#d58b00"/><stop offset="1" stop-color="#fff0a0"/></linearGradient>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#9eb9d9"/></linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#07172d"/><stop offset="1" stop-color="#020812"/></linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="18"/></filter>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <clipPath id="round"><rect x="24" y="24" width="976" height="976" rx="190"/></clipPath>
+  </defs>
+  <g clip-path="url(#round)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <circle cx="790" cy="240" r="230" fill="#0879ff" opacity=".2" filter="url(#shadow)"/>
+    <path d="M35 710 C240 500 360 740 545 515 S815 340 990 115" fill="none" stroke="#08a9ff" stroke-width="18" opacity=".5" filter="url(#glow)"/>
+    <g opacity=".9" stroke-linecap="round">
+      <path d="M92 615V480 M154 615V420 M216 615V500 M278 615V380 M340 615V455 M745 610V355 M808 610V290 M871 610V330 M934 610V240" stroke="#20df83" stroke-width="14"/>
+      <path d="M92 535h-20v-60h40v60z M154 490h-20v-60h40v60z M216 570h-20v-60h40v60z M278 450h-20v-60h40v60z M340 520h-20v-60h40v60z M745 430h-20v-65h40v65z M808 365h-20v-65h40v65z M871 405h-20v-65h40v65z M934 315h-20v-75h40v75z" fill="#19d978"/>
+    </g>
+    <path d="M170 165l70-70 70 70-36 36-34-34-34 34z M132 203l36-36 36 36-36 36z M276 203l36-36 36 36-36 36z M170 241l36-36 34 34 34-34 36 36-70 70z" fill="url(#gold)"/>
+    <g transform="translate(330 195)">
+      <path d="M90 205c0-98 74-165 174-165s174 67 174 165v110H90z" fill="#08172d" stroke="url(#gold)" stroke-width="13"/>
+      <rect x="65" y="170" width="395" height="300" rx="125" fill="url(#white)" stroke="#07152c" stroke-width="18"/>
+      <rect x="100" y="207" width="325" height="222" rx="94" fill="#031326" stroke="#5ddcff" stroke-width="8" filter="url(#glow)"/>
+      <path d="M173 300q30-48 62 0 M295 300q30-48 62 0 M225 350q40 42 80 0" fill="none" stroke="#39dcff" stroke-width="17" stroke-linecap="round" filter="url(#glow)"/>
+      <rect x="28" y="260" width="68" height="145" rx="32" fill="#dcecff" stroke="#08172d" stroke-width="14"/>
+      <rect x="430" y="260" width="68" height="145" rx="32" fill="#dcecff" stroke="#08172d" stroke-width="14"/>
+      <path d="M145 470h235l70 140H75z" fill="#dce9f9" stroke="#07152c" stroke-width="16"/>
+      <path d="M245 505l37-37 37 37-20 20-17-17-17 17z M225 530l20-20 20 20-20 20z M299 530l20-20 20 20-20 20z M245 555l20-20 17 17 17-17 20 20-37 37z" fill="url(#gold)"/>
+    </g>
+    <g transform="translate(690 405) rotate(9)">
+      <rect x="0" y="0" width="205" height="330" rx="32" fill="url(#screen)" stroke="url(#gold)" stroke-width="12"/>
+      <rect x="17" y="24" width="171" height="286" rx="20" fill="#04152b"/>
+      <path d="M44 253V205 M78 253V167 M112 253V190 M146 253V120" stroke="#21df80" stroke-width="11" stroke-linecap="round"/>
+      <path d="M44 205h-10v-28h20v28 M78 167h-10v-30h20v30 M112 190h-10v-26h20v26 M146 120h-10V89h20v31" fill="#20db7c"/>
+      <path d="M42 92l28-28 28 28-16 16-12-12-12 12z M28 106l14-14 14 14-14 14z M84 106l14-14 14 14-14 14z M42 120l14-14 12 12 12-12 16 14-28 28z" fill="url(#gold)"/>
+      <path d="M118 230l52-88" stroke="#20df80" stroke-width="10" stroke-linecap="round"/><path d="M147 145l29-15-2 33" fill="none" stroke="#20df80" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <path d="M110 820Q512 675 914 820L970 1024H54z" fill="#06172e" stroke="url(#gold)" stroke-width="15"/>
+    <text x="512" y="880" text-anchor="middle" font-family="Arial,sans-serif" font-size="82" font-weight="900" fill="url(#gold)" stroke="#061020" stroke-width="5" paint-order="stroke">BINANCE</text>
+    <text x="512" y="952" text-anchor="middle" font-family="Arial,sans-serif" font-size="42" font-weight="800" fill="#fff">SPOT TRADING BOT</text>
+    <rect x="760" y="72" width="185" height="72" rx="36" fill="#061323" stroke="url(#gold)" stroke-width="6"/>
+    <circle cx="800" cy="108" r="16" fill="#1ce47d" filter="url(#glow)"/>
+    <text x="865" y="122" text-anchor="middle" font-family="Arial,sans-serif" font-size="34" font-weight="800" fill="#fff">BOT</text>
+  </g>
+  <rect x="24" y="24" width="976" height="976" rx="190" fill="none" stroke="url(#gold)" stroke-width="22"/>
+</svg>
