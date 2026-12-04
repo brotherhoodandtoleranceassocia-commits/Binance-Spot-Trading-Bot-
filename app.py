@@ -178,6 +178,10 @@ def buy_size_is_valid(quote_amount, price, step, min_qty, min_notional):
     return quote_amount >= Decimal(str(min_notional)) and estimated_qty >= Decimal(str(min_qty))
 
 async def place_buy(price, reason):
+    if TRADING_KILL_SWITCH:
+        return {"blocked": "master kill switch is enabled"}
+    if MODE == "live" and not LIVE_ENABLED:
+        return {"blocked": "live trading is disabled"}
     if get_position():
         return {"skipped": "position already open"}
     if daily_loss_limit_reached(daily_realized_pnl(), MAX_DAILY_LOSS):
@@ -204,11 +208,12 @@ async def place_buy(price, reason):
         except Exception:
             log("order_uncertain", {"client_order_id": client_id, "side": "BUY"})
             return {"error": "Buy result uncertain; manual reconciliation required", "client_order_id": client_id}
+    status = result.get("status")
     executed = Decimal(str(result.get("executedQty", "0")))
     quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
-    if executed <= 0 or quote <= 0:
-        log("order_rejected", result)
-        return {"error": "Buy order returned no executed quantity", "exchange": result}
+    if status not in ("FILLED", "PARTIALLY_FILLED") or executed <= 0 or quote <= 0:
+        log("order_unresolved", {"side": "BUY", "result": result})
+        return {"error": "Buy order is not confirmed filled; reconciliation required", "exchange": result}
     avg = quote / executed
     net_qty = executed
     for fill in result.get("fills", []):
@@ -224,6 +229,10 @@ async def place_buy(price, reason):
     return {"side": "BUY", "qty": str(net_qty), "entry_price": str(avg), "order_id": result.get("orderId")}
 
 async def close_position(price, reason):
+    if TRADING_KILL_SWITCH:
+        return {"blocked": "master kill switch is enabled"}
+    if MODE == "live" and not LIVE_ENABLED:
+        return {"blocked": "live trading is disabled"}
     pos = get_position()
     if not pos:
         return {"skipped": "no open position"}
@@ -246,11 +255,12 @@ async def close_position(price, reason):
         except Exception:
             log("order_uncertain", {"client_order_id": client_id, "side": "SELL"})
             return {"error": "Sell result uncertain; position retained for reconciliation", "client_order_id": client_id}
+    status = result.get("status")
     executed = Decimal(str(result.get("executedQty", "0")))
     quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
-    if executed <= 0 or quote <= 0:
-        log("order_rejected", result)
-        return {"error": "Sell order returned no executed quantity", "exchange": result}
+    if status not in ("FILLED", "PARTIALLY_FILLED") or executed <= 0 or quote <= 0:
+        log("order_unresolved", {"side": "SELL", "result": result})
+        return {"error": "Sell order is not confirmed filled; position retained for reconciliation", "exchange": result}
     exit_price = quote / executed
     entry_price = Decimal(pos["entry_price"])
     pnl = (exit_price - entry_price) * executed
