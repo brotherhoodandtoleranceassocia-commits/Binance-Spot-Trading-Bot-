@@ -215,7 +215,7 @@ def daily_realized_pnl():
     return sum((net_realized_pnl(r["realized_pnl"], r["commission_quote"]) for r in rows), Decimal("0"))
 
 
-async def commissions_in_quote(fills, symbol, fallback_price):
+async def commission_breakdown(fills, symbol, fallback_price):
     # Resolve assets from Binance metadata; quote assets are not fixed-width.
     try:
         info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": symbol})
@@ -229,7 +229,10 @@ async def commissions_in_quote(fills, symbol, fallback_price):
         reverse = quote_asset + asset
         try:
             ticker = await exchange("GET", "/api/v3/ticker/price", {"symbol": direct})
-            return Decimal(str(ticker["price"]))
+            rate = Decimal(str(ticker["price"]))
+            if rate <= 0:
+                raise ValueError("non-positive conversion rate")
+            return rate
         except Exception:
             try:
                 ticker = await exchange("GET", "/api/v3/ticker/price", {"symbol": reverse})
@@ -240,7 +243,9 @@ async def commissions_in_quote(fills, symbol, fallback_price):
             except Exception as exc:
                 raise HTTPException(502, "Cannot value commission asset " + asset) from exc
 
-    total = Decimal("0")
+    total_quote = Decimal("0")
+    base_fee_qty = Decimal("0")
+    base_fee_value = Decimal("0")
     for fill in fills or []:
         fee = Decimal(str(fill.get("commission", "0")))
         asset = str(fill.get("commissionAsset", ""))
@@ -249,12 +254,26 @@ async def commissions_in_quote(fills, symbol, fallback_price):
         if fee == 0:
             continue
         if asset == quote_asset:
-            total += fee
+            total_quote += fee
         elif asset == base_asset:
-            total += fee * Decimal(str(fill.get("price", fallback_price)))
+            fill_price = Decimal(str(fill.get("price", fallback_price)))
+            if fill_price <= 0:
+                raise HTTPException(502, "Invalid fill price for base-asset commission")
+            base_fee_qty += fee
+            base_fee_value += fee * fill_price
+            total_quote += fee * fill_price
         else:
-            total += fee * await conversion_rate(asset)
-    return total
+            total_quote += fee * await conversion_rate(asset)
+    return {
+        "total_quote": total_quote,
+        "base_fee_qty": base_fee_qty,
+        "base_fee_value": base_fee_value,
+    }
+
+
+async def commissions_in_quote(fills, symbol, fallback_price):
+    result = await commission_breakdown(fills, symbol, fallback_price)
+    return result["total_quote"]
 
 
 def manual_order_params(side, amount):
@@ -323,13 +342,13 @@ async def place_buy(price, reason):
     if status not in ("FILLED", "PARTIALLY_FILLED") or executed <= 0 or quote <= 0:
         log("order_unresolved", {"side": "BUY", "result": result})
         return {"error": "Buy order is not confirmed filled; reconciliation required", "exchange": result}
-    avg = quote / executed
-    net_qty = executed
-    for fill in result.get("fills", []):
-        if fill.get("commissionAsset") == SYMBOL.replace("USDT", ""):
-            net_qty -= Decimal(str(fill.get("commission", "0")))
-    if net_qty <= 0:
-        raise HTTPException(502, "Net filled quantity is invalid")
+    fee_data = await commission_breakdown(result.get("fills", []), SYMBOL, quote / executed)
+    net_qty = executed - fee_data["base_fee_qty"]
+    # Base-asset fees reduce the received quantity; other fees add to quote cost.
+    quote_cost = quote + fee_data["total_quote"] - fee_data["base_fee_value"]
+    if net_qty <= 0 or quote_cost <= 0:
+        raise HTTPException(502, "Net filled quantity or fee-adjusted cost is invalid")
+    avg = quote_cost / net_qty
     with db() as con:
         if DATABASE_URL:
             con.execute("""INSERT INTO position(symbol,qty,entry_price,opened_at,entry_order_id)
