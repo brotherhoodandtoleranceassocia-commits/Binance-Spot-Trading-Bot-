@@ -6,7 +6,7 @@ atomic intent reservation for a future reviewed execution adapter.
 import hashlib
 import re
 import sqlite3
-from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from decimal import Decimal, InvalidOperation
 
 
 class OrderSafetyError(ValueError):
@@ -51,13 +51,67 @@ def reserve_order_intent(con, *, client_order_id, symbol, side, quote_amount, cr
     if not symbol or side not in ("BUY", "SELL") or amount <= 0 or int(created_at_ms) <= 0:
         raise OrderSafetyError("Invalid order intent")
     try:
+        con.execute("BEGIN IMMEDIATE")
         con.execute("INSERT INTO order_intents VALUES(?,?,?,?,?,?)",
                     (client_order_id, symbol, side, str(amount), "reserved", int(created_at_ms)))
         con.commit()
     except sqlite3.IntegrityError as exc:
         con.rollback()
         raise OrderSafetyError("Duplicate order intent; reconcile existing client ID before retry") from exc
+    except Exception:
+        con.rollback()
+        raise
     return client_order_id
+
+
+_ALLOWED_TRANSITIONS = {
+    "reserved": {"submitted", "unknown", "rejected"},
+    "submitted": {"unknown", "reconciled", "rejected"},
+    "unknown": {"reconciled", "rejected"},
+    "reconciled": set(),
+    "rejected": set(),
+}
+
+
+def transition_order_intent(con, *, client_order_id, new_state):
+    """Advance an intent monotonically; never re-arm or resubmit an existing ID."""
+    if new_state not in {"submitted", "unknown", "reconciled", "rejected"}:
+        raise OrderSafetyError("Invalid target order state")
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute(
+            "SELECT state FROM order_intents WHERE client_order_id=?",
+            (client_order_id,),
+        ).fetchone()
+        if row is None:
+            raise OrderSafetyError("Unknown order intent")
+        old_state = row[0]
+        if new_state not in _ALLOWED_TRANSITIONS[old_state]:
+            raise OrderSafetyError(f"Unsafe order state transition: {old_state} -> {new_state}")
+        con.execute("UPDATE order_intents SET state=? WHERE client_order_id=?",
+                    (new_state, client_order_id))
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    return new_state
+
+
+def mark_interrupted_intents_unknown(con, *, older_than_ms):
+    """After restart, quarantine stale reserved/submitted intents; never retry them."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        cur = con.execute(
+            "UPDATE order_intents SET state='unknown' "
+            "WHERE state IN ('reserved','submitted') AND created_at_ms<=?",
+            (int(older_than_ms),),
+        )
+        count = cur.rowcount
+        con.commit()
+        return count
+    except Exception:
+        con.rollback()
+        raise
 
 
 def validate_market_order(*, side, quote_amount, quote_free, base_free,
