@@ -1,0 +1,32 @@
+name: Build downloadable package
+on:
+  push:
+    branches: [feature/spot-bot-core]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Validate source
+        run: |
+          python -m compileall -q .
+          python -m unittest discover -s tests -v
+      - name: Create clean source package
+        run: |
+          mkdir -p dist
+          git archive --format=zip --output=dist/binance-spot-trading-bot.zip HEAD
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: binance-spot-trading-bot
+          path: dist/binance-spot-trading-bot.zip
+          if-no-files-found: error
+          retention-days: 30
