@@ -119,8 +119,8 @@ async def market_snapshot():
     if len(closed) < 25:
         raise HTTPException(503, "Not enough closed candles for strategy")
     closes = [float(c[4]) for c in closed]
-    fast_now, slow_now = ema(closes[-9:], 9), ema(closes[-21:], 21)
-    fast_prev, slow_prev = ema(closes[-10:-1], 9), ema(closes[-22:-1], 21)
+    fast_now, slow_now = ema(closes, 9), ema(closes, 21)
+    fast_prev, slow_prev = ema(closes[:-1], 9), ema(closes[:-1], 21)
     signal = "BUY" if fast_prev <= slow_prev and fast_now > slow_now else (
         "SELL" if fast_prev >= slow_prev and fast_now < slow_now else "HOLD")
     return {
@@ -131,7 +131,6 @@ async def market_snapshot():
     }
 
 def daily_realized_pnl():
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     with db() as con:
         rows = con.execute("SELECT realized_pnl FROM trades WHERE ts >= ?",
                            (int(datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()),)).fetchall()
@@ -231,7 +230,6 @@ async def strategy_step(snapshot):
         return {"action": "WAIT"}
 
 async def trading_loop():
-    last_candle = None
     while True:
         try:
             snap = await market_snapshot()
@@ -243,7 +241,6 @@ async def trading_loop():
                 if candle != stored_candle:
                     outcome = await strategy_step(snap)
                     state_set("last_strategy_candle", candle)
-                    last_candle = candle
                     log("strategy", outcome)
                 elif get_position():
                     outcome = await strategy_step({**snap, "signal": "HOLD"})
