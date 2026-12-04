@@ -13,6 +13,8 @@ MODE = os.getenv("TRADING_MODE", "testnet").lower()
 SYMBOL = os.getenv("SYMBOL", "BTCUSDT").upper()
 AUTO_TRADE = os.getenv("AUTO_TRADE", "false").lower() == "true"
 LIVE_ENABLED = os.getenv("LIVE_TRADING_ENABLED", "false").lower() == "true"
+# Fail-closed master switch: must be explicitly set to false to permit any order.
+TRADING_KILL_SWITCH = os.getenv("TRADING_KILL_SWITCH", "true").lower() != "false"
 ORDER_SIZE = Decimal(os.getenv("QUOTE_ORDER_SIZE", "15"))
 MAX_DAILY_LOSS = Decimal(os.getenv("MAX_DAILY_LOSS", "5"))
 STOP_LOSS_PCT = Decimal(os.getenv("STOP_LOSS_PCT", "1.0"))
@@ -234,7 +236,7 @@ async def trading_loop():
         try:
             snap = await market_snapshot()
             log("market", snap)
-            if AUTO_TRADE and (MODE == "testnet" or LIVE_ENABLED):
+            if AUTO_TRADE and not TRADING_KILL_SWITCH and (MODE == "testnet" or LIVE_ENABLED):
                 # One decision per completed 5-minute candle; persist the marker across restarts.
                 candle = snap["candle_close_ms"]
                 stored_candle = int(state_get("last_strategy_candle", "0"))
@@ -279,6 +281,7 @@ async def health():
 async def status():
     return {
         "mode": MODE, "symbol": SYMBOL, "auto_trade": AUTO_TRADE,
+        "trading_kill_switch": TRADING_KILL_SWITCH,
         "live_trading_enabled": LIVE_ENABLED, "order_size_limit_quote": str(ORDER_SIZE),
         "daily_loss_limit_quote": str(MAX_DAILY_LOSS), "daily_realized_pnl_estimate": str(daily_realized_pnl()),
         "stop_loss_pct": str(STOP_LOSS_PCT), "take_profit_pct": str(TAKE_PROFIT_PCT),
@@ -323,6 +326,8 @@ async def market_order(order: OrderRequest, x_admin_token: str = Header(default=
         raise HTTPException(400, "Order exceeds configured QUOTE_ORDER_SIZE")
     if MODE == "live" and not LIVE_ENABLED:
         raise HTTPException(403, "Live trading is disabled")
+    if TRADING_KILL_SWITCH:
+        raise HTTPException(423, "Trading is disabled by the master kill switch")
     if not API_KEY or not API_SECRET:
         raise HTTPException(503, "Binance API credentials are not configured")
     result = await exchange("POST", "/api/v3/order", {
