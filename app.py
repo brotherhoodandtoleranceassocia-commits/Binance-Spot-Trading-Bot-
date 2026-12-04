@@ -2,14 +2,19 @@ import os, time, hmac, hashlib, sqlite3, asyncio
 from urllib.parse import urlencode
 from contextlib import asynccontextmanager
 import httpx
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
+from strategy import completed_candle_closes, ema
+from trade_ledger import connect as connect_ledger, LedgerError
+from binance_reconcile import ingest_my_trades
 
 MODE = os.getenv("TRADING_MODE", "testnet").lower()
 SYMBOL = os.getenv("SYMBOL", "BTCUSDT").upper()
 AUTO_TRADE = os.getenv("AUTO_TRADE", "false").lower() == "true"
 LIVE_ENABLED = os.getenv("LIVE_TRADING_ENABLED", "false").lower() == "true"
+# Hard safety interlock: live order execution stays blocked until the full risk engine is implemented and reviewed.
+LIVE_EXECUTION_APPROVED = False
 ORDER_SIZE = float(os.getenv("QUOTE_ORDER_SIZE", "15"))
 MAX_DAILY_LOSS = float(os.getenv("MAX_DAILY_LOSS", "5"))
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
@@ -64,15 +69,12 @@ async def market_snapshot():
         exchange("GET", "/api/v3/ticker/price", {"symbol": SYMBOL}),
         exchange("GET", "/api/v3/klines", {"symbol": SYMBOL, "interval": "5m", "limit": 30})
     )
-    closes = [float(c[4]) for c in candles]
-    def ema(values, period):
-        alpha = 2 / (period + 1)
-        result = values[0]
-        for value in values[1:]:
-            result = alpha * value + (1 - alpha) * result
-        return result
+    closes, last_closed_at = completed_candle_closes(candles, int(time.time() * 1000))
+    if len(closes) < 22:
+        raise HTTPException(503, "Not enough completed candles for indicators")
     return {"symbol": SYMBOL, "price": float(ticker["price"]), "ema9": ema(closes[-9:], 9),
-            "ema21": ema(closes[-21:], 21), "candle_close_ms": candles[-1][6]}
+            "ema21": ema(closes[-21:], 21), "candle_close_ms": last_closed_at}
+
 
 async def trading_loop():
     # Intentionally observation-only until a strategy and risk profile are explicitly configured.
@@ -111,8 +113,11 @@ async def health():
 @app.get("/status")
 async def status():
     return {"mode": MODE, "symbol": SYMBOL, "auto_trade": AUTO_TRADE,
-            "live_trading_enabled": LIVE_ENABLED, "order_size_limit_usdt": ORDER_SIZE,
-            "daily_loss_limit_usdt": MAX_DAILY_LOSS, "note": "Observation-only until strategy approval."}
+            "live_trading_enabled": LIVE_ENABLED and LIVE_EXECUTION_APPROVED,
+            "live_execution_approved": LIVE_EXECUTION_APPROVED,
+            "order_size_limit_usdt": ORDER_SIZE,
+            "daily_loss_limit_usdt": MAX_DAILY_LOSS,
+            "note": "Live execution is hard-disabled pending complete risk controls and review."}
 
 @app.get("/market")
 async def market():
@@ -128,19 +133,37 @@ async def account(x_admin_token: str = Header(default="")):
 @app.post("/orders/market")
 async def market_order(order: OrderRequest, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
-    if order.side.upper() not in ("BUY", "SELL"):
-        raise HTTPException(400, "side must be BUY or SELL")
-    if order.quote_order_qty > ORDER_SIZE:
-        raise HTTPException(400, "Order exceeds configured QUOTE_ORDER_SIZE")
-    if MODE != "testnet" and not LIVE_ENABLED:
-        raise HTTPException(403, "Live trading is disabled")
+    raise HTTPException(403, "All order execution is disabled until order-intent, balance, exchange-filter, and reconciliation guards are integrated and reviewed")
+
+@app.post("/reconcile")
+async def reconcile_trades(from_id: int = Query(default=0, ge=0),
+                           x_admin_token: str = Header(default="")):
+    """Read-only import of one page of Binance Spot fills; never places orders."""
+    require_admin(x_admin_token)
     if not API_KEY or not API_SECRET:
         raise HTTPException(503, "Binance API credentials are not configured")
-    result = await exchange("POST", "/api/v3/order", {
-        "symbol": SYMBOL, "side": order.side.upper(), "type": "MARKET",
-        "quoteOrderQty": f"{order.quote_order_qty:.8f}"
-    }, signed=True)
-    log("order", result)
+    info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": SYMBOL})
+    symbols = info.get("symbols", [])
+    match = next((item for item in symbols if item.get("symbol") == SYMBOL), None)
+    if not match:
+        raise HTTPException(404, "Configured symbol is not available in this Binance environment")
+    trades = await exchange("GET", "/api/v3/myTrades",
+                            {"symbol": SYMBOL, "fromId": from_id, "limit": 1000},
+                            signed=True)
+    ledger = connect_ledger(DB)
+    try:
+        result = ingest_my_trades(
+            ledger, symbol=SYMBOL, base_asset=match["baseAsset"],
+            quote_asset=match["quoteAsset"], trades=trades)
+    except LedgerError as exc:
+        log("reconciliation_blocked", str(exc))
+        raise HTTPException(409, str(exc))
+    finally:
+        ledger.close()
+    result.update({"symbol": SYMBOL, "read_only": True,
+                   "complete": len(trades) < 1000,
+                   "note": "If complete is false, call again with next_from_id. Unsupported fee assets block reconciliation."})
+    log("reconciliation_page", result)
     return result
 
 @app.get("/events")
