@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: binance-spot-trading-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: TRADING_MODE
+        value: testnet
+      - key: AUTO_TRADE
+        value: "false"
+      - key: LIVE_TRADING_ENABLED
+        value: "false"
+      - key: SYMBOL
+        value: BTCUSDT
+      - key: QUOTE_ORDER_SIZE
+        value: "15"
+      - key: MAX_DAILY_LOSS
+        value: "5"
+      - key: ADMIN_TOKEN
+        generateValue: true
