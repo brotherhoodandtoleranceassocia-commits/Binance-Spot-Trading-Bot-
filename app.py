@@ -203,10 +203,15 @@ async def close_position(price, reason):
     exit_price = quote / executed
     entry_price = Decimal(pos["entry_price"])
     pnl = (exit_price - entry_price) * executed
+    # Preserve any unfilled remainder: a MARKET order can be partially filled.
+    remaining = max(Decimal("0"), Decimal(pos["qty"]) - executed)
     with db() as con:
         con.execute("INSERT INTO trades(ts,symbol,side,qty,price,realized_pnl,reason,order_id) VALUES(?,?,?,?,?,?,?,?)",
                     (int(time.time()), SYMBOL, "SELL", str(executed), str(exit_price), str(pnl), reason, str(result.get("orderId", ""))))
-        con.execute("DELETE FROM position WHERE symbol=?", (SYMBOL,))
+        if remaining > 0:
+            con.execute("UPDATE position SET qty=? WHERE symbol=?", (str(remaining), SYMBOL))
+        else:
+            con.execute("DELETE FROM position WHERE symbol=?", (SYMBOL,))
         con.commit()
     log("auto_sell", {"reason": reason, "pnl_estimate": str(pnl), "order": result})
     return {"side": "SELL", "qty": str(executed), "price": str(exit_price),
