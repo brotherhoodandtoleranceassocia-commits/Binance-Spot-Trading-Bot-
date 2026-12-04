@@ -16,6 +16,8 @@ def rsi(values: list[float], period: int = 14) -> float:
     gains = [max(x, 0) for x in changes[-period:]]
     losses = [max(-x, 0) for x in changes[-period:]]
     avg_gain, avg_loss = sum(gains)/period, sum(losses)/period
+    if avg_gain == 0 and avg_loss == 0:
+        return 50.0
     if avg_loss == 0:
         return 100.0
     return 100 - (100 / (1 + avg_gain / avg_loss))
