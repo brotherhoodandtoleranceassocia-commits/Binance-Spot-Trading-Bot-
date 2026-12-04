@@ -11,6 +11,8 @@ A FastAPI service for Binance Spot with a guarded EMA 9/21 crossover strategy.
 - Entry: bullish EMA 9/21 crossover while no position is open.
 - Exit: bearish EMA crossover, configured stop loss, or configured take profit.
 - New entries are blocked after the configured daily realized-loss threshold is reached.
+- Market buys are checked against Binance market-lot quantity and minimum-notional filters before submission.
+- Strategy decisions are blocked when the latest completed candle is stale or has an invalid future timestamp.
 
 ## Deploy
 Deploy as a Docker web service. Set secrets only in the hosting provider's environment settings.
