@@ -216,23 +216,44 @@ def daily_realized_pnl():
 
 
 async def commissions_in_quote(fills, symbol, fallback_price):
-    base_asset, quote_asset = symbol[:-4], symbol[-4:]
+    # Resolve assets from Binance metadata; quote assets are not fixed-width.
+    try:
+        info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": symbol})
+        market = info["symbols"][0]
+        base_asset, quote_asset = market["baseAsset"], market["quoteAsset"]
+    except Exception as exc:
+        raise HTTPException(502, "Cannot resolve market assets for commission accounting") from exc
+
+    async def conversion_rate(asset):
+        direct = asset + quote_asset
+        reverse = quote_asset + asset
+        try:
+            ticker = await exchange("GET", "/api/v3/ticker/price", {"symbol": direct})
+            return Decimal(str(ticker["price"]))
+        except Exception:
+            try:
+                ticker = await exchange("GET", "/api/v3/ticker/price", {"symbol": reverse})
+                rate = Decimal(str(ticker["price"]))
+                if rate <= 0:
+                    raise ValueError("non-positive reverse conversion rate")
+                return Decimal("1") / rate
+            except Exception as exc:
+                raise HTTPException(502, "Cannot value commission asset " + asset) from exc
+
     total = Decimal("0")
     for fill in fills or []:
         fee = Decimal(str(fill.get("commission", "0")))
         asset = str(fill.get("commissionAsset", ""))
-        if fee <= 0 or not asset:
+        if fee < 0 or (fee > 0 and not asset):
+            raise HTTPException(502, "Invalid commission data; accounting blocked")
+        if fee == 0:
             continue
         if asset == quote_asset:
             total += fee
         elif asset == base_asset:
             total += fee * Decimal(str(fill.get("price", fallback_price)))
         else:
-            try:
-                ticker = await exchange("GET", "/api/v3/ticker/price", {"symbol": asset + quote_asset})
-            except Exception as exc:
-                raise HTTPException(502, "Cannot value commission asset " + asset) from exc
-            total += fee * Decimal(str(ticker["price"]))
+            total += fee * await conversion_rate(asset)
     return total
 
 
