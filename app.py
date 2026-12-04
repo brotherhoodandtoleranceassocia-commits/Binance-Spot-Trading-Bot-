@@ -329,6 +329,18 @@ async def verify_exchange_state():
         log("exchange_reconciliation_failed", repr(exc))
         return {"ok": False, "reason": "exchange state could not be verified"}
 
+def order_is_fully_filled(result):
+    """Only a terminal FILLED response may be booked as a completed order."""
+    if not isinstance(result, dict) or result.get("status") != "FILLED":
+        return False
+    try:
+        return Decimal(str(result.get("executedQty", "0"))) > 0 and Decimal(
+            str(result.get("cummulativeQuoteQty", "0"))
+        ) > 0
+    except Exception:
+        return False
+
+
 async def place_buy(price, reason):
     if not FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED:
         return {"blocked": "full exchange reconciliation is not implemented"}
@@ -369,7 +381,7 @@ async def place_buy(price, reason):
     status = result.get("status")
     executed = Decimal(str(result.get("executedQty", "0")))
     quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
-    if status not in ("FILLED", "PARTIALLY_FILLED") or executed <= 0 or quote <= 0:
+    if not order_is_fully_filled(result):
         log("order_unresolved", {"side": "BUY", "result": result})
         return {"error": "Buy order is not confirmed filled; reconciliation required", "exchange": result}
     fee_data = await commission_breakdown(result.get("fills", []), SYMBOL, quote / executed)
@@ -429,7 +441,7 @@ async def close_position(price, reason):
     status = result.get("status")
     executed = Decimal(str(result.get("executedQty", "0")))
     quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
-    if status not in ("FILLED", "PARTIALLY_FILLED") or executed <= 0 or quote <= 0:
+    if not order_is_fully_filled(result):
         log("order_unresolved", {"side": "SELL", "result": result})
         return {"error": "Sell order is not confirmed filled; position retained for reconciliation", "exchange": result}
     exit_price = quote / executed
