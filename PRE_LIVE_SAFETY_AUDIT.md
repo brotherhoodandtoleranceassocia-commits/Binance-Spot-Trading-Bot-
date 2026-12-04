@@ -56,3 +56,11 @@
 - Market BUY sizing now checks Binance `MARKET_LOT_SIZE` (preferred for market orders) and the exchange minimum notional before submitting.
 - Added tests for valid minimum sizing, insufficient quote notional, insufficient market quantity, and invalid zero step size.
 - GitHub Actions passed for commit `dfd462050a2e7e7b3142f4e31a61a2b70ee0f886`, including compileall and unittest discovery. The later README-only documentation commit has its own workflow queued at the time of this update.
+
+
+## Execution-path hardening (2026-12-05)
+- The master kill switch and live-mode disabled guard are now checked again inside both buy and sell execution functions, not only in the polling loop or HTTP route.
+- Buy and sell handlers now require Binance to report `FILLED` or `PARTIALLY_FILLED` with positive executed quantity and quote quantity before changing local position/trade records. Unexpected/nonterminal responses are logged as unresolved and do not mutate local position state.
+- Added async regression tests proving the internal buy and sell functions return blocked while the master kill switch is enabled.
+- CI for the execution-gate code commit `555f0c7335b441a421c88bec207e9c3c0f96336f` completed successfully (compileall and unittest discovery). The subsequent test-only commit is saved on this branch; its own workflow run was not yet returned by GitHub when checked.
+- Still not production-ready: this does not replace full account/balance/open-order/trade reconciliation, fee-aware PnL, persistent state, or extended Testnet validation.
