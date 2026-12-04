@@ -9,6 +9,15 @@ import app
 
 
 class SafetyTests(unittest.TestCase):
+    def test_realized_pnl_subtracts_quote_commission(self):
+        self.assertEqual(app.net_realized_pnl("12.50", "0.75"), Decimal("11.75"))
+
+    def test_manual_sell_uses_base_quantity(self):
+        self.assertEqual(app.manual_order_params("SELL", Decimal("0.0123")), {"quantity": "0.0123"})
+
+    def test_manual_buy_uses_quote_amount(self):
+        self.assertEqual(app.manual_order_params("BUY", Decimal("20")), {"quoteOrderQty": "20"})
+
     def test_floor_step_rounds_down(self):
         self.assertEqual(app.floor_step(Decimal("1.239"), Decimal("0.01")), Decimal("1.23"))
 
