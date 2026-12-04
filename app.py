@@ -3,6 +3,7 @@ from urllib.parse import urlencode
 from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 MODE = os.getenv("TRADING_MODE", "testnet").lower()
@@ -94,6 +95,10 @@ async def lifespan(app):
         pass
 
 app = FastAPI(title="Binance Spot Bot API", version="1.0.0", lifespan=lifespan)
+
+@app.get("/")
+async def home():
+    return RedirectResponse(url="/docs", status_code=302)
 
 class OrderRequest(BaseModel):
     side: str
