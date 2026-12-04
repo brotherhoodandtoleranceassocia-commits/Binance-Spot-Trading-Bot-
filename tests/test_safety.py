@@ -50,5 +50,25 @@ class SafetyTests(unittest.TestCase):
         self.assertFalse(app.candle_is_fresh(1_000_001, 1_000_000, 600))
 
 
+class ExecutionGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_place_buy_is_blocked_by_kill_switch(self):
+        old = app.TRADING_KILL_SWITCH
+        app.TRADING_KILL_SWITCH = True
+        try:
+            result = await app.place_buy(Decimal("60000"), "test")
+            self.assertIn("blocked", result)
+        finally:
+            app.TRADING_KILL_SWITCH = old
+
+    async def test_close_position_is_blocked_by_kill_switch(self):
+        old = app.TRADING_KILL_SWITCH
+        app.TRADING_KILL_SWITCH = True
+        try:
+            result = await app.close_position(Decimal("60000"), "test")
+            self.assertIn("blocked", result)
+        finally:
+            app.TRADING_KILL_SWITCH = old
+
+
 if __name__ == "__main__":
     unittest.main()
