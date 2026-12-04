@@ -134,21 +134,6 @@ async def account(x_admin_token: str = Header(default="")):
 async def market_order(order: OrderRequest, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     raise HTTPException(403, "All order execution is disabled until order-intent, balance, exchange-filter, and reconciliation guards are integrated and reviewed")
-    if order.side.upper() not in ("BUY", "SELL"):
-        raise HTTPException(400, "side must be BUY or SELL")
-    if order.quote_order_qty > ORDER_SIZE:
-        raise HTTPException(400, "Order exceeds configured QUOTE_ORDER_SIZE")
-    if MODE != "testnet" and (not LIVE_ENABLED or not LIVE_EXECUTION_APPROVED):
-        raise HTTPException(403, "Live order execution is hard-disabled until all safety controls are implemented and reviewed")
-    if not API_KEY or not API_SECRET:
-        raise HTTPException(503, "Binance API credentials are not configured")
-    result = await exchange("POST", "/api/v3/order", {
-        "symbol": SYMBOL, "side": order.side.upper(), "type": "MARKET",
-        "quoteOrderQty": f"{order.quote_order_qty:.8f}"
-    }, signed=True)
-    log("order", result)
-    return result
-
 
 @app.post("/reconcile")
 async def reconcile_trades(from_id: int = Query(default=0, ge=0),
