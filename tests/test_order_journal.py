@@ -25,7 +25,7 @@ class OrderJournalTests(unittest.TestCase):
         self.journal.transition('bot-btc-001', 'submitting')
         self.journal.transition('bot-btc-001', 'unknown')
         self.assertTrue(self.journal.has_unknown_outcome())
-        with self.assertRaisesRegex(ValueError, 'invalid order transition'):
+        with self.assertRaisesRegex(ValueError, 'exchange_confirmed'):
             self.journal.transition('bot-btc-001', 'submitting')
 
     def test_resolve_unknown_only_to_exchange_observed_state(self):
