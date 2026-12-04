@@ -1,5 +1,4 @@
 import os
-import tempfile
 import unittest
 from decimal import Decimal
 
@@ -19,9 +18,23 @@ class SafetyTests(unittest.TestCase):
     def test_kill_switch_defaults_to_enabled(self):
         self.assertTrue(app.TRADING_KILL_SWITCH)
 
-    def test_daily_loss_blocks_new_entries_at_limit(self):
-        # This assertion checks the risk boundary arithmetic used by the bot.
-        self.assertLessEqual(Decimal("-5"), -app.MAX_DAILY_LOSS)
+    def test_daily_loss_limit_below_boundary_does_not_block(self):
+        self.assertFalse(app.daily_loss_limit_reached(Decimal("-4.99"), Decimal("5")))
+
+    def test_daily_loss_limit_at_boundary_blocks(self):
+        self.assertTrue(app.daily_loss_limit_reached(Decimal("-5"), Decimal("5")))
+
+    def test_daily_loss_limit_above_boundary_blocks(self):
+        self.assertTrue(app.daily_loss_limit_reached(Decimal("-5.01"), Decimal("5")))
+
+    def test_fresh_candle_is_accepted(self):
+        self.assertTrue(app.candle_is_fresh(1_000_000, 1_300_000, 600))
+
+    def test_stale_candle_is_rejected(self):
+        self.assertFalse(app.candle_is_fresh(1_000_000, 1_700_001, 600))
+
+    def test_future_candle_is_rejected(self):
+        self.assertFalse(app.candle_is_fresh(1_000_001, 1_000_000, 600))
 
 
 if __name__ == "__main__":
