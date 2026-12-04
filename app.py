@@ -17,6 +17,8 @@ AUTO_TRADE = os.getenv("AUTO_TRADE", "false").lower() == "true"
 LIVE_ENABLED = os.getenv("LIVE_TRADING_ENABLED", "false").lower() == "true"
 # Fail-closed master switch: must be explicitly set to false to permit any order.
 TRADING_KILL_SWITCH = os.getenv("TRADING_KILL_SWITCH", "true").lower() != "false"
+# Hard gate: no order path may execute until full exchange/fill reconciliation is implemented and audited.
+FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED = False
 ORDER_SIZE = Decimal(os.getenv("QUOTE_ORDER_SIZE", "15"))
 MAX_DAILY_LOSS = Decimal(os.getenv("MAX_DAILY_LOSS", "5"))
 STOP_LOSS_PCT = Decimal(os.getenv("STOP_LOSS_PCT", "1.0"))
@@ -328,6 +330,8 @@ async def verify_exchange_state():
         return {"ok": False, "reason": "exchange state could not be verified"}
 
 async def place_buy(price, reason):
+    if not FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED:
+        return {"blocked": "full exchange reconciliation is not implemented"}
     if TRADING_KILL_SWITCH:
         return {"blocked": "master kill switch is enabled"}
     if MODE == "live" and not LIVE_ENABLED:
@@ -390,6 +394,8 @@ async def place_buy(price, reason):
     return {"side": "BUY", "qty": str(net_qty), "entry_price": str(avg), "order_id": result.get("orderId")}
 
 async def close_position(price, reason):
+    if not FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED:
+        return {"blocked": "full exchange reconciliation is not implemented"}
     if TRADING_KILL_SWITCH:
         return {"blocked": "master kill switch is enabled"}
     if MODE == "live" and not LIVE_ENABLED:
@@ -548,6 +554,8 @@ async def status():
     return {
         "mode": MODE, "symbol": SYMBOL, "auto_trade": AUTO_TRADE,
         "trading_kill_switch": TRADING_KILL_SWITCH,
+        "full_exchange_reconciliation_implemented": FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED,
+        "order_execution_ready": False,
         "live_trading_enabled": LIVE_ENABLED, "order_size_limit_quote": str(ORDER_SIZE),
         "daily_loss_limit_quote": str(MAX_DAILY_LOSS), "daily_realized_pnl_estimate": str(daily_realized_pnl()),
         "stop_loss_pct": str(STOP_LOSS_PCT), "take_profit_pct": str(TAKE_PROFIT_PCT),
