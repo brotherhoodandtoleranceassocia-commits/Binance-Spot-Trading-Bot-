@@ -91,6 +91,35 @@ class CommissionConversionTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(result, Decimal("0.02"))
 
+    async def test_base_asset_buy_fee_is_separated_from_quote_cost(self):
+        async def fake_exchange(method, path, params=None, signed=False):
+            if path == "/api/v3/exchangeInfo":
+                return {"symbols": [{"baseAsset": "ETH", "quoteAsset": "BTC"}]}
+            raise AssertionError("unexpected ticker request")
+
+        with patch.object(app, "exchange", side_effect=fake_exchange):
+            result = await app.commission_breakdown(
+                [{"commission": "0.01", "commissionAsset": "ETH", "price": "0.05"}],
+                "ETHBTC", "0.05"
+            )
+        self.assertEqual(result["base_fee_qty"], Decimal("0.01"))
+        self.assertEqual(result["base_fee_value"], Decimal("0.0005"))
+        self.assertEqual(result["total_quote"], Decimal("0.0005"))
+
+    async def test_quote_asset_buy_fee_is_added_to_cost(self):
+        async def fake_exchange(method, path, params=None, signed=False):
+            if path == "/api/v3/exchangeInfo":
+                return {"symbols": [{"baseAsset": "ETH", "quoteAsset": "BTC"}]}
+            raise AssertionError("unexpected ticker request")
+
+        with patch.object(app, "exchange", side_effect=fake_exchange):
+            result = await app.commission_breakdown(
+                [{"commission": "0.0002", "commissionAsset": "BTC"}],
+                "ETHBTC", "0.05"
+            )
+        self.assertEqual(result["total_quote"], Decimal("0.0002"))
+        self.assertEqual(result["base_fee_qty"], Decimal("0"))
+
     async def test_unpriced_commission_fails_closed(self):
         async def fake_exchange(method, path, params=None, signed=False):
             if path == "/api/v3/exchangeInfo":
