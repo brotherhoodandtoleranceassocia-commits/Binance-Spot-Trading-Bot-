@@ -399,10 +399,19 @@ async def close_position(price, reason):
     exit_price = quote / executed
     entry_price = Decimal(pos["entry_price"])
     gross_pnl = (exit_price - entry_price) * executed
-    commission_quote = await commissions_in_quote(result.get("fills", []), SYMBOL, exit_price)
+    fee_data = await commission_breakdown(result.get("fills", []), SYMBOL, exit_price)
+    commission_quote = fee_data["total_quote"]
     pnl = net_realized_pnl(gross_pnl, commission_quote)
-    # Preserve any unfilled remainder: a MARKET order can be partially filled.
-    remaining = max(Decimal("0"), Decimal(pos["qty"]) - executed)
+    # A base-asset commission also consumes inventory; include it in the
+    # quantity removed from the local position after a partial/full sell.
+    consumed_qty = executed + fee_data["base_fee_qty"]
+    if consumed_qty > Decimal(pos["qty"]):
+        log("position_reconciliation_required", {
+            "stored_qty": pos["qty"], "executed_qty": str(executed),
+            "base_fee_qty": str(fee_data["base_fee_qty"]), "order_id": result.get("orderId")
+        })
+        return {"error": "Sell fill and base-asset fee exceed stored position; reconciliation required"}
+    remaining = Decimal(pos["qty"]) - consumed_qty
     with db() as con:
         con.execute("INSERT INTO trades(ts,symbol,side,qty,price,realized_pnl,commission_quote,reason,order_id) VALUES(?,?,?,?,?,?,?,?,?)",
                     (int(time.time()), SYMBOL, "SELL", str(executed), str(exit_price), str(gross_pnl),
