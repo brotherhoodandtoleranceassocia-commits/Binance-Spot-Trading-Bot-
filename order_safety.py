@@ -61,7 +61,7 @@ def reserve_order_intent(con, *, client_order_id, symbol, side, quote_amount, cr
 
 
 def validate_market_order(*, side, quote_amount, quote_free, base_free,
-                          symbol_filters, max_quote_amount):
+                          symbol_filters, max_quote_amount, base_qty=None):
     """Validate a quote-sized MARKET order against balances and symbol filters."""
     side = str(side).upper()
     amount = _d(quote_amount, "order amount")
@@ -76,12 +76,16 @@ def validate_market_order(*, side, quote_amount, quote_free, base_free,
         raise OrderSafetyError("Order exceeds configured order cap")
     if side == "BUY" and amount > quote_balance:
         raise OrderSafetyError("Insufficient free quote balance")
-    if side == "SELL" and amount > base_balance:
-        raise OrderSafetyError("Insufficient free base balance; quote-sized sell must be valued before use")
+    if side == "SELL":
+        if base_qty is None:
+            raise OrderSafetyError("Sell quantity must be derived from a fresh price before balance validation")
+        sell_qty = _d(base_qty, "base quantity")
+        if sell_qty <= 0 or sell_qty > base_balance:
+            raise OrderSafetyError("Insufficient free base balance")
 
     filters = symbol_filters if isinstance(symbol_filters, dict) else {}
     min_notional = _d(filters.get("minNotional", "0"), "minimum notional")
-    max_notional = _d(filters.get("maxNotional", "Infinity"), "maximum notional")
+    max_notional = _d(filters.get("maxNotional", "1E50"), "maximum notional")
     if amount < min_notional:
         raise OrderSafetyError("Order is below exchange minimum notional")
     if amount > max_notional:
