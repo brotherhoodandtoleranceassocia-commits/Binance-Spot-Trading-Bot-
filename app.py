@@ -10,6 +10,8 @@ MODE = os.getenv("TRADING_MODE", "testnet").lower()
 SYMBOL = os.getenv("SYMBOL", "BTCUSDT").upper()
 AUTO_TRADE = os.getenv("AUTO_TRADE", "false").lower() == "true"
 LIVE_ENABLED = os.getenv("LIVE_TRADING_ENABLED", "false").lower() == "true"
+# Hard safety interlock: live order execution stays blocked until the full risk engine is implemented and reviewed.
+LIVE_EXECUTION_APPROVED = False
 ORDER_SIZE = float(os.getenv("QUOTE_ORDER_SIZE", "15"))
 MAX_DAILY_LOSS = float(os.getenv("MAX_DAILY_LOSS", "5"))
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
@@ -111,8 +113,11 @@ async def health():
 @app.get("/status")
 async def status():
     return {"mode": MODE, "symbol": SYMBOL, "auto_trade": AUTO_TRADE,
-            "live_trading_enabled": LIVE_ENABLED, "order_size_limit_usdt": ORDER_SIZE,
-            "daily_loss_limit_usdt": MAX_DAILY_LOSS, "note": "Observation-only until strategy approval."}
+            "live_trading_enabled": LIVE_ENABLED and LIVE_EXECUTION_APPROVED,
+            "live_execution_approved": LIVE_EXECUTION_APPROVED,
+            "order_size_limit_usdt": ORDER_SIZE,
+            "daily_loss_limit_usdt": MAX_DAILY_LOSS,
+            "note": "Live execution is hard-disabled pending complete risk controls and review."}
 
 @app.get("/market")
 async def market():
@@ -132,8 +137,8 @@ async def market_order(order: OrderRequest, x_admin_token: str = Header(default=
         raise HTTPException(400, "side must be BUY or SELL")
     if order.quote_order_qty > ORDER_SIZE:
         raise HTTPException(400, "Order exceeds configured QUOTE_ORDER_SIZE")
-    if MODE != "testnet" and not LIVE_ENABLED:
-        raise HTTPException(403, "Live trading is disabled")
+    if MODE != "testnet" and (not LIVE_ENABLED or not LIVE_EXECUTION_APPROVED):
+        raise HTTPException(403, "Live order execution is hard-disabled until all safety controls are implemented and reviewed")
     if not API_KEY or not API_SECRET:
         raise HTTPException(503, "Binance API credentials are not configured")
     result = await exchange("POST", "/api/v3/order", {
