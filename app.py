@@ -34,6 +34,11 @@ if ORDER_SIZE <= 0 or MAX_DAILY_LOSS <= 0:
 if STOP_LOSS_PCT <= 0 or TAKE_PROFIT_PCT <= 0:
     raise RuntimeError("Stop loss and take profit percentages must be positive")
 
+# Render's free filesystem is ephemeral. Refuse automated execution unless
+# durable storage is mounted at /var/data.
+if AUTO_TRADE and not DB.startswith("/var/data/"):
+    raise RuntimeError("AUTO_TRADE requires persistent storage under /var/data")
+
 def db():
     con = sqlite3.connect(DB, timeout=20)
     con.row_factory = sqlite3.Row
@@ -160,10 +165,20 @@ async def place_buy(price, reason):
         return {"skipped": "daily loss limit reached"}
     if ORDER_SIZE > Decimal("100"):
         raise HTTPException(400, "Configured order size exceeds hard safety cap of 100 quote units")
-    result = await exchange("POST", "/api/v3/order", {
-        "symbol": SYMBOL, "side": "BUY", "type": "MARKET",
-        "quoteOrderQty": format(ORDER_SIZE, "f")
-    }, signed=True)
+    client_id = "bot-buy-" + str(int(time.time() * 1000))
+    try:
+        result = await exchange("POST", "/api/v3/order", {
+            "symbol": SYMBOL, "side": "BUY", "type": "MARKET",
+            "quoteOrderQty": format(ORDER_SIZE, "f"), "newClientOrderId": client_id
+        }, signed=True)
+    except (httpx.TimeoutException, httpx.NetworkError):
+        try:
+            result = await exchange("GET", "/api/v3/order", {
+                "symbol": SYMBOL, "origClientOrderId": client_id
+            }, signed=True)
+        except Exception:
+            log("order_uncertain", {"client_order_id": client_id, "side": "BUY"})
+            return {"error": "Buy result uncertain; manual reconciliation required", "client_order_id": client_id}
     executed = Decimal(str(result.get("executedQty", "0")))
     quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
     if executed <= 0 or quote <= 0:
@@ -192,9 +207,20 @@ async def close_position(price, reason):
     if qty < min_qty or qty * Decimal(str(price)) < min_notional:
         log("position_dust", {"qty": str(qty), "reason": reason})
         return {"skipped": "position below exchange minimum; manual review required"}
-    result = await exchange("POST", "/api/v3/order", {
-        "symbol": SYMBOL, "side": "SELL", "type": "MARKET", "quantity": format(qty, "f")
-    }, signed=True)
+    client_id = "bot-sell-" + str(int(time.time() * 1000))
+    try:
+        result = await exchange("POST", "/api/v3/order", {
+            "symbol": SYMBOL, "side": "SELL", "type": "MARKET",
+            "quantity": format(qty, "f"), "newClientOrderId": client_id
+        }, signed=True)
+    except (httpx.TimeoutException, httpx.NetworkError):
+        try:
+            result = await exchange("GET", "/api/v3/order", {
+                "symbol": SYMBOL, "origClientOrderId": client_id
+            }, signed=True)
+        except Exception:
+            log("order_uncertain", {"client_order_id": client_id, "side": "SELL"})
+            return {"error": "Sell result uncertain; position retained for reconciliation", "client_order_id": client_id}
     executed = Decimal(str(result.get("executedQty", "0")))
     quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
     if executed <= 0 or quote <= 0:
