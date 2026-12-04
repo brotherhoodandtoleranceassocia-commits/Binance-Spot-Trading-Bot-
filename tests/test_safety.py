@@ -132,6 +132,23 @@ class CommissionConversionTests(unittest.IsolatedAsyncioTestCase):
                     [{"commission": "2", "commissionAsset": "UNKNOWN"}], "ETHBTC", "0.05"
                 )
 
+    async def test_sell_base_asset_fee_consumes_remaining_inventory(self):
+        async def fake_exchange(method, path, params=None, signed=False):
+            if path == "/api/v3/exchangeInfo":
+                return {"symbols": [{"baseAsset": "ETH", "quoteAsset": "BTC"}]}
+            raise AssertionError("unexpected ticker request")
+
+        with patch.object(app, "exchange", side_effect=fake_exchange):
+            result = await app.commission_breakdown(
+                [{"commission": "0.02", "commissionAsset": "ETH", "price": "0.05"}],
+                "ETHBTC", "0.05"
+            )
+        stored = Decimal("1.0")
+        executed = Decimal("0.4")
+        remaining = stored - executed - result["base_fee_qty"]
+        self.assertEqual(remaining, Decimal("0.58"))
+        self.assertEqual(result["total_quote"], Decimal("0.001"))
+
 
 class ExecutionGateTests(unittest.IsolatedAsyncioTestCase):
     async def test_place_buy_is_blocked_by_kill_switch(self):
