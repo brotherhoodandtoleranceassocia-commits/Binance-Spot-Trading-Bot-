@@ -20,6 +20,7 @@ MAX_DAILY_LOSS = Decimal(os.getenv("MAX_DAILY_LOSS", "5"))
 STOP_LOSS_PCT = Decimal(os.getenv("STOP_LOSS_PCT", "1.0"))
 TAKE_PROFIT_PCT = Decimal(os.getenv("TAKE_PROFIT_PCT", "2.0"))
 POLL_SECONDS = max(15, int(os.getenv("POLL_SECONDS", "60")))
+MAX_CANDLE_AGE_SECONDS = max(300, int(os.getenv("MAX_CANDLE_AGE_SECONDS", "600")))
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 API_KEY = os.getenv("BINANCE_API_KEY", "")
 API_SECRET = os.getenv("BINANCE_API_SECRET", "")
@@ -109,6 +110,13 @@ async def exchange(method, path, params=None, signed=False):
         raise HTTPException(response.status_code, response.text[:500])
     return response.json()
 
+def daily_loss_limit_reached(pnl, limit):
+    return Decimal(str(pnl)) <= -Decimal(str(limit))
+
+def candle_is_fresh(close_ms, now_ms, max_age_seconds=MAX_CANDLE_AGE_SECONDS):
+    age_ms = int(now_ms) - int(close_ms)
+    return 0 <= age_ms <= int(max_age_seconds) * 1000
+
 def ema(values, period):
     alpha = 2 / (period + 1)
     result = float(values[0])
@@ -125,6 +133,8 @@ async def market_snapshot():
     closed = [c for c in candles if int(c[6]) < now_ms]
     if len(closed) < 25:
         raise HTTPException(503, "Not enough closed candles for strategy")
+    if not candle_is_fresh(closed[-1][6], now_ms):
+        raise HTTPException(503, "Market candles are stale; trading decision blocked")
     closes = [float(c[4]) for c in closed]
     fast_now, slow_now = ema(closes, 9), ema(closes, 21)
     fast_prev, slow_prev = ema(closes[:-1], 9), ema(closes[:-1], 21)
@@ -160,7 +170,7 @@ def floor_step(value, step):
 async def place_buy(price, reason):
     if get_position():
         return {"skipped": "position already open"}
-    if daily_realized_pnl() <= -MAX_DAILY_LOSS:
+    if daily_loss_limit_reached(daily_realized_pnl(), MAX_DAILY_LOSS):
         log("risk_block", "Daily loss limit reached; new entries blocked")
         return {"skipped": "daily loss limit reached"}
     if ORDER_SIZE > Decimal("100"):
@@ -335,7 +345,7 @@ async def risk():
     return {
         "daily_loss_limit_quote": str(MAX_DAILY_LOSS),
         "daily_realized_pnl_estimate": str(pnl),
-        "new_entries_blocked": pnl <= -MAX_DAILY_LOSS,
+        "new_entries_blocked": daily_loss_limit_reached(pnl, MAX_DAILY_LOSS),
         "stop_loss_pct": str(STOP_LOSS_PCT), "take_profit_pct": str(TAKE_PROFIT_PCT),
         "open_position": get_position()
     }
