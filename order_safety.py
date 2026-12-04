@@ -1,0 +1,89 @@
+"""Fail-closed order intent, balance, and exchange-filter checks.
+
+This module does not submit orders. It provides deterministic client IDs and
+atomic intent reservation for a future reviewed execution adapter.
+"""
+import hashlib
+import re
+import sqlite3
+from decimal import Decimal, InvalidOperation, ROUND_DOWN
+
+
+class OrderSafetyError(ValueError):
+    pass
+
+
+def _d(value, field):
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise OrderSafetyError(f"Invalid {field}")
+    if not result.is_finite():
+        raise OrderSafetyError(f"Invalid {field}")
+    return result
+
+
+def make_client_order_id(strategy_key):
+    key = str(strategy_key).strip()
+    if not key or len(key) > 256:
+        raise OrderSafetyError("Invalid strategy key")
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+    return "bot_" + digest
+
+
+def init_order_guard(con):
+    con.execute("""CREATE TABLE IF NOT EXISTS order_intents (
+        client_order_id TEXT PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        side TEXT NOT NULL CHECK(side IN ('BUY','SELL')),
+        quote_amount TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('reserved','submitted','unknown','reconciled','rejected')),
+        created_at_ms INTEGER NOT NULL
+    )""")
+    con.commit()
+
+
+def reserve_order_intent(con, *, client_order_id, symbol, side, quote_amount, created_at_ms):
+    symbol, side = str(symbol).upper(), str(side).upper()
+    amount = _d(quote_amount, "quote amount")
+    if not re.fullmatch(r"bot_[0-9a-f]{32}", str(client_order_id)):
+        raise OrderSafetyError("Invalid deterministic client order ID")
+    if not symbol or side not in ("BUY", "SELL") or amount <= 0 or int(created_at_ms) <= 0:
+        raise OrderSafetyError("Invalid order intent")
+    try:
+        con.execute("INSERT INTO order_intents VALUES(?,?,?,?,?,?)",
+                    (client_order_id, symbol, side, str(amount), "reserved", int(created_at_ms)))
+        con.commit()
+    except sqlite3.IntegrityError as exc:
+        con.rollback()
+        raise OrderSafetyError("Duplicate order intent; reconcile existing client ID before retry") from exc
+    return client_order_id
+
+
+def validate_market_order(*, side, quote_amount, quote_free, base_free,
+                          symbol_filters, max_quote_amount):
+    """Validate a quote-sized MARKET order against balances and symbol filters."""
+    side = str(side).upper()
+    amount = _d(quote_amount, "order amount")
+    quote_balance = _d(quote_free, "quote free balance")
+    base_balance = _d(base_free, "base free balance")
+    cap = _d(max_quote_amount, "configured order cap")
+    if side not in ("BUY", "SELL"):
+        raise OrderSafetyError("Invalid order side")
+    if min(amount, quote_balance, base_balance, cap) < 0 or amount == 0:
+        raise OrderSafetyError("Order amount or balances out of range")
+    if amount > cap:
+        raise OrderSafetyError("Order exceeds configured order cap")
+    if side == "BUY" and amount > quote_balance:
+        raise OrderSafetyError("Insufficient free quote balance")
+    if side == "SELL" and amount > base_balance:
+        raise OrderSafetyError("Insufficient free base balance; quote-sized sell must be valued before use")
+
+    filters = symbol_filters if isinstance(symbol_filters, dict) else {}
+    min_notional = _d(filters.get("minNotional", "0"), "minimum notional")
+    max_notional = _d(filters.get("maxNotional", "Infinity"), "maximum notional")
+    if amount < min_notional:
+        raise OrderSafetyError("Order is below exchange minimum notional")
+    if amount > max_notional:
+        raise OrderSafetyError("Order exceeds exchange maximum notional")
+    return {"valid": True, "side": side, "quote_amount": str(amount)}
