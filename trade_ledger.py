@@ -70,7 +70,7 @@ def record_fill(con, *, symbol, trade_id, order_id, side, qty, quote_qty,
         raise LedgerError("Non-finite fill values")
     if qty <= 0 or quote_qty <= 0 or commission < 0 or fill_time_ms <= 0:
         raise LedgerError("Fill values out of range")
-    if commission_asset not in (quote_asset, symbol.removesuffix(quote_asset)):
+    if commission_asset != quote_asset:
         raise LedgerError("Unsupported commission asset; P&L reconciliation blocked")
 
     existing = con.execute(
@@ -89,7 +89,7 @@ def record_fill(con, *, symbol, trade_id, order_id, side, qty, quote_qty,
              commission, commission_asset, quote_asset, fill_time_ms))
 
         if side == "BUY":
-            fee_quote = commission if commission_asset == quote_asset else 0.0
+            fee_quote = commission
             unit_cost = (quote_qty + fee_quote) / qty
             con.execute("""INSERT INTO fifo_lots
                 (symbol,source_trade_id,remaining_qty,unit_cost)
