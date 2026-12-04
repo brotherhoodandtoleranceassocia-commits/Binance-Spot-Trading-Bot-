@@ -86,3 +86,10 @@
 - `PARTIALLY_FILLED`, non-terminal, zero-fill, and malformed amount responses remain unresolved and do not update local position/trade records as completed orders.
 - Added four regression tests for fully filled, partial, zero-fill, and malformed responses.
 - This is an additional fail-closed guard. It does not implement fill-history reconciliation, and the hard order-execution gate remains disabled.
+
+
+## Readiness diagnostics endpoint (2026-12-05)
+- Added `GET /readiness` to report whether the database write/read/delete probe passes and list outstanding safety blockers.
+- The endpoint always reports `ready=false` and `order_execution_ready=false`; it cannot enable trading or submit orders.
+- Database configuration is reported separately from the live probe result. A passing probe alone does not prove Neon is configured on the deployed Render service or that restart recovery works.
+- Added regression tests for the permanently fail-closed readiness result and missing/unverified durable storage.
