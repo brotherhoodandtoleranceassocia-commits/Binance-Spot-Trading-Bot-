@@ -1,4 +1,4 @@
-import os, time, hmac, hashlib, sqlite3, asyncio
+import os, time, hmac, hashlib, sqlite3, asyncio, uuid
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
 from urllib.parse import urlencode
@@ -84,6 +84,8 @@ def db():
             price TEXT NOT NULL, realized_pnl TEXT NOT NULL, reason TEXT NOT NULL, order_id TEXT)""")
         con.execute("""CREATE TABLE IF NOT EXISTS bot_state (
             key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS db_health_checks (
+            check_id TEXT PRIMARY KEY, checked_at BIGINT NOT NULL)""")
         con.commit()
         return con
 
@@ -100,6 +102,8 @@ def db():
         qty TEXT NOT NULL, price TEXT NOT NULL, realized_pnl TEXT NOT NULL, reason TEXT NOT NULL, order_id TEXT)""")
     con.execute("""CREATE TABLE IF NOT EXISTS bot_state (
         key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS db_health_checks (
+        check_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL)""")
     con.commit()
     return con
 
@@ -398,6 +402,24 @@ class OrderRequest(BaseModel):
 @app.get("/health")
 async def health():
     return {"ok": True, "service": "binance-spot-bot", "version": "2.0.0"}
+
+@app.get("/health/database")
+async def database_health():
+    # Isolated write/read/delete probe; never touches trades or positions.
+    check_id = str(uuid.uuid4())
+    try:
+        with db() as con:
+            con.execute("INSERT INTO db_health_checks(check_id, checked_at) VALUES(?,?)",
+                        (check_id, int(time.time())))
+            row = con.execute("SELECT check_id FROM db_health_checks WHERE check_id=?",
+                              (check_id,)).fetchone()
+            if not row or row["check_id"] != check_id:
+                raise RuntimeError("database probe read-back mismatch")
+            con.execute("DELETE FROM db_health_checks WHERE check_id=?", (check_id,))
+        return {"database": "ok", "write": "ok", "read": "ok", "cleanup": "ok"}
+    except Exception:
+        raise HTTPException(503, {"database": "unavailable", "probe": "failed"})
+
 
 @app.get("/status")
 async def status():
