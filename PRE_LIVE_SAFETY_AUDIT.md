@@ -19,7 +19,7 @@
 - Daily realized-loss threshold blocks new entries.
 - Live mode and automatic trading default to disabled.
 - Dockerfile and pinned Python dependencies exist.
-- CI workflow currently checks Python compilation and route import, not trading correctness.
+- CI workflow runs Python compilation and 9 unit tests covering quantity rounding, kill-switch default, daily-loss boundary behavior, and stale/future candle rejection. This is a basic regression suite, not exchange integration validation.
 
 ## Blocking defects before any live or unattended use
 1. **Ephemeral state:** strategy position, trade history, and candle marker are stored in local SQLite. A free Render web service has no durable disk configured. Restart/redeploy can lose state and the bot may no longer know an exchange position exists.
@@ -30,18 +30,23 @@
 6. **Position sizing and filters:** minimum notional, quantity precision, and exchange-specific filters need consistent validation on both entry and exit. Current logic does not robustly handle every symbol/quote asset.
 7. **Risk execution gaps:** stop-loss is polling-based and may execute materially below the configured threshold during fast markets, outages, or sleeping instances.
 8. **Strategy validation:** EMA crossover parameters have not been backtested with fees/slippage or forward-tested over a meaningful Testnet period. No profitability claim is supported.
-9. **Operational controls:** no verified alerting, emergency kill switch, stale-data guard, or robust restart recovery has been demonstrated.
+9. **Operational controls:** a default-on master kill switch now blocks manual and automatic orders, and the strategy rejects candles older than 10 minutes. There is still no verified alerting or robust restart recovery.
 
 ## Required gates
 - Keep `TRADING_MODE=testnet`, `AUTO_TRADE=false`, and `LIVE_TRADING_ENABLED=false` until all gates pass.
 - Move state to durable storage and test restart/redeploy recovery.
 - Add Binance order/fill reconciliation and unique client order IDs.
 - Handle partial fills, commissions, dust balances, and exchange filters.
-- Enforce daily loss using reconciled net PnL and fees; add a global trading kill switch.
-- Add stale market-data and API-outage protections plus operator alerts.
+- Enforce daily loss using reconciled net PnL and fees; the default-on kill switch exists but must remain enabled until all other gates pass.
+- Extend stale market-data protection to cover ticker/candle timestamp divergence and API-outage protections; add operator alerts.
 - Add automated unit/integration tests for duplicate submissions, timeouts, partial fills, restart recovery, loss-limit boundaries, and symbol filters.
 - Run Testnet for an extended period and review every order and position manually.
 - Only then consider a separate, explicitly reviewed live deployment. API keys must be Spot-trading-only with withdrawals disabled and must remain in Render secret settings, never GitHub.
 
-## Scope of this commit
-Documentation only. No secrets, API keys, environment values, service settings, or trading behavior are changed.
+## Latest safety-branch changes
+- Added a fail-closed master trading kill switch, enabled by default.
+- Added a guard preventing automatic trading on Render's ephemeral filesystem unless the database path is under `/var/data`.
+- Added Binance client order IDs and timeout reconciliation attempts to reduce duplicate-order risk; this is not full order reconciliation.
+- Added stale-candle rejection (10-minute maximum age by default) and meaningful daily-loss boundary tests.
+- GitHub Actions run for the latest test commit completed successfully: compileall and unit-test discovery passed.
+- These changes exist only on `safety-audit-2026-12-05`; Render remains configured to deploy `production-foundation`. No deployment or live trading was enabled.
