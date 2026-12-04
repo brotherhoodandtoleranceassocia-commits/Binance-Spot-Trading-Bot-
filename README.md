@@ -5,6 +5,7 @@ A FastAPI service for Binance Spot with a guarded EMA 9/21 crossover strategy.
 ## Current safety configuration
 - Binance Spot Testnet is the default.
 - Automatic trading is OFF by default (`AUTO_TRADE=false`).
+- Trading kill switch is ON by default (`TRADING_KILL_SWITCH=true`) and blocks both automatic and manual order submission.
 - Live trading is OFF by default (`LIVE_TRADING_ENABLED=false`).
 - No API keys or secrets are stored in this repository.
 - The strategy evaluates completed 5-minute candles and checks protective exits between candle closes.
@@ -22,6 +23,7 @@ Required for authenticated exchange access:
 
 Strategy and risk settings:
 - `AUTO_TRADE=false` (keep off until Testnet checks pass).
+- `TRADING_KILL_SWITCH=true` (default; blocks all order submissions). Do not turn it off until the safety gates are met.
 - `LIVE_TRADING_ENABLED=false` (do not enable for Testnet).
 - `SYMBOL=BTCUSDT`
 - `QUOTE_ORDER_SIZE=15` (per-entry quote amount; hard cap is 100).
