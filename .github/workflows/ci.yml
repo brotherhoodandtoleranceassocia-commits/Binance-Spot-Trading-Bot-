@@ -2,9 +2,9 @@ name: Python validation
 
 on:
   push:
-    branches: [main, feature/spot-bot-core]
+    branches: [main, feature/spot-bot-core, production-hardening]
   pull_request:
-    branches: [main]
+    branches: [main, production-hardening]
   workflow_dispatch:
 
 permissions:
