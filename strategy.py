@@ -65,13 +65,19 @@ def risk_allows_order(*, order_size_usdt: float, configured_order_limit_usdt: fl
     realized_daily_pnl_usdt must be exchange-reconciled realized P&L for the
     current UTC day. None or non-finite inputs block an order.
     """
-    values = (order_size_usdt, configured_order_limit_usdt, max_daily_loss_usdt)
-    if any(not isfinite(float(value)) for value in values):
+    try:
+        order_size = float(order_size_usdt)
+        order_limit = float(configured_order_limit_usdt)
+        max_loss = float(max_daily_loss_usdt)
+        if realized_daily_pnl_usdt is None:
+            return False
+        daily_pnl = float(realized_daily_pnl_usdt)
+    except (TypeError, ValueError, OverflowError):
         return False
-    if realized_daily_pnl_usdt is None or not isfinite(float(realized_daily_pnl_usdt)):
+    if not all(isfinite(value) for value in (order_size, order_limit, max_loss, daily_pnl)):
         return False
-    if order_size_usdt <= 0 or configured_order_limit_usdt <= 0 or max_daily_loss_usdt <= 0:
+    if order_size <= 0 or order_limit <= 0 or max_loss <= 0:
         return False
-    if order_size_usdt > configured_order_limit_usdt:
+    if order_size > order_limit:
         return False
-    return float(realized_daily_pnl_usdt) > -float(max_daily_loss_usdt)
+    return daily_pnl > -max_loss
