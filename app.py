@@ -157,7 +157,8 @@ async def symbol_filters():
     info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": SYMBOL})
     item = info["symbols"][0]
     filters = {f["filterType"]: f for f in item["filters"]}
-    lot = filters.get("LOT_SIZE") or filters.get("MARKET_LOT_SIZE")
+    # MARKET_LOT_SIZE is the relevant filter for market orders when present.
+    lot = filters.get("MARKET_LOT_SIZE") or filters.get("LOT_SIZE")
     step = Decimal(lot["stepSize"]) if lot else Decimal("0.000001")
     min_qty = Decimal(lot["minQty"]) if lot else Decimal("0")
     notional_filter = filters.get("NOTIONAL") or filters.get("MIN_NOTIONAL") or {}
@@ -165,7 +166,16 @@ async def symbol_filters():
     return step, min_qty, min_notional
 
 def floor_step(value, step):
+    step = Decimal(step)
+    if step <= 0:
+        raise ValueError("step size must be positive")
     return (Decimal(value) / step).to_integral_value(rounding=ROUND_DOWN) * step
+
+def buy_size_is_valid(quote_amount, price, step, min_qty, min_notional):
+    quote_amount = Decimal(str(quote_amount))
+    price = Decimal(str(price))
+    estimated_qty = floor_step(quote_amount / price, step)
+    return quote_amount >= Decimal(str(min_notional)) and estimated_qty >= Decimal(str(min_qty))
 
 async def place_buy(price, reason):
     if get_position():
@@ -175,6 +185,11 @@ async def place_buy(price, reason):
         return {"skipped": "daily loss limit reached"}
     if ORDER_SIZE > Decimal("100"):
         raise HTTPException(400, "Configured order size exceeds hard safety cap of 100 quote units")
+    step, min_qty, min_notional = await symbol_filters()
+    if not buy_size_is_valid(ORDER_SIZE, price, step, min_qty, min_notional):
+        log("risk_block", {"reason": "buy_below_exchange_minimum", "quote_amount": str(ORDER_SIZE),
+                           "price": str(price), "min_qty": str(min_qty), "min_notional": str(min_notional)})
+        return {"skipped": "buy size is below Binance market-order minimum"}
     client_id = "bot-buy-" + str(int(time.time() * 1000))
     try:
         result = await exchange("POST", "/api/v3/order", {
