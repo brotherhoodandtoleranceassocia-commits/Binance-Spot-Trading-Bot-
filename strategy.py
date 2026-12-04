@@ -81,3 +81,21 @@ def risk_allows_order(*, order_size_usdt: float, configured_order_limit_usdt: fl
     if order_size > order_limit:
         return False
     return daily_pnl > -max_loss
+
+
+def completed_candle_closes(candles: Iterable[Iterable[object]], now_ms: int):
+    """Return close prices and latest close time for candles already closed."""
+    closes = []
+    latest_close_time = None
+    for candle in candles:
+        try:
+            close_time = int(candle[6])
+            close_price = float(candle[4])
+        except (IndexError, TypeError, ValueError, OverflowError):
+            raise ValueError("Malformed Binance kline")
+        if not isfinite(close_price) or close_price <= 0:
+            raise ValueError("Candle close must be finite and positive")
+        if close_time < int(now_ms):
+            closes.append(close_price)
+            latest_close_time = close_time
+    return closes, latest_close_time
