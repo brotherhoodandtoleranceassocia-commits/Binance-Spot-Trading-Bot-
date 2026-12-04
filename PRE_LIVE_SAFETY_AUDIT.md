@@ -70,3 +70,12 @@
 - The authenticated `POST /orders/market` endpoint now returns HTTP 423 and does not submit an exchange order. Manual order responses previously bypassed the bot's durable position/trade and commission accounting.
 - Added a regression test that asserts the endpoint remains blocked pending full fill reconciliation.
 - This is a safety restriction, not a completed manual-order reconciliation implementation. The endpoint must remain disabled until fills, fees, partial fills, uncertain outcomes, and restart recovery are handled consistently with the automated paths.
+
+
+## Hard order-execution gate (2026-12-05)
+- Added a code-level constant `FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED = False`.
+- Both automatic BUY and SELL functions now return a blocked result before contacting the exchange unless this code-level gate is deliberately changed after full reconciliation is implemented and reviewed.
+- The status endpoint reports `full_exchange_reconciliation_implemented=false` and `order_execution_ready=false`.
+- Added regression tests proving both automatic order paths remain blocked even when the ordinary master kill switch is temporarily set to false.
+- Manual `POST /orders/market` remains blocked with HTTP 423.
+- This is a fail-closed safety barrier, not a substitute for implementing reconciliation. Do not change the hard gate to true until order/fill history, partial fills, commissions, uncertain submissions, account balances, durable persistence, and restart recovery are reconciled and tested.
