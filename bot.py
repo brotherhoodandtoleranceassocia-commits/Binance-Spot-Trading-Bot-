@@ -4,6 +4,7 @@ from exchange import create_exchange
 from strategy import signal
 from risk import RiskManager, Position
 from state import StateStore
+from market_data import closed_ohlcv
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 log = logging.getLogger('spot-bot')
@@ -24,8 +25,9 @@ class SpotBot:
                         self.position.amount, self.position.entry_price)
 
     def run_once(self):
-        candles = self.exchange.fetch_ohlcv(settings.symbol, timeframe=settings.timeframe, limit=100)
-        closes = [float(c[4]) for c in candles[:-1]]
+        raw_candles = self.exchange.fetch_ohlcv(settings.symbol, timeframe=settings.timeframe, limit=100)
+        candles = closed_ohlcv(raw_candles, settings.timeframe)
+        closes = [float(c[4]) for c in candles]
         if len(closes) < 60:
             log.warning('Not enough closed candles; waiting')
             return
