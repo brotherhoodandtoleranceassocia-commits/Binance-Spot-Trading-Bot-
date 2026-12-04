@@ -187,6 +187,14 @@ class ExchangeReconciliationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ExecutionGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_manual_orders_are_disabled_pending_fill_reconciliation(self):
+        request = app.OrderRequest(side="BUY", quote_order_qty=Decimal("10"))
+        with patch.object(app, "require_admin", return_value=None):
+            with self.assertRaises(app.HTTPException) as raised:
+                await app.market_order(request, "test-admin")
+        self.assertEqual(raised.exception.status_code, 423)
+        self.assertIn("full fill reconciliation", raised.exception.detail)
+
     async def test_place_buy_is_blocked_by_kill_switch(self):
         old = app.TRADING_KILL_SWITCH
         app.TRADING_KILL_SWITCH = True
