@@ -40,6 +40,8 @@ def ingest_my_trades(con, *, symbol, base_asset, quote_asset, trades):
                 quote_asset=quote_asset,
                 fill_time_ms=item["time"],
             )
+        except LedgerError:
+            raise
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
             raise LedgerError("Malformed Binance trade row") from exc
         if result["inserted"]:
