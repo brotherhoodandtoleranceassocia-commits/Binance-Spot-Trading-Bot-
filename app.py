@@ -133,6 +133,7 @@ async def account(x_admin_token: str = Header(default="")):
 @app.post("/orders/market")
 async def market_order(order: OrderRequest, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
+    raise HTTPException(403, "All order execution is disabled until order-intent, balance, exchange-filter, and reconciliation guards are integrated and reviewed")
     if order.side.upper() not in ("BUY", "SELL"):
         raise HTTPException(400, "side must be BUY or SELL")
     if order.quote_order_qty > ORDER_SIZE:
