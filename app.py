@@ -561,6 +561,40 @@ async def database_health():
         raise HTTPException(503, {"database": "unavailable", "probe": "failed"})
 
 
+def readiness_report(database_probe_ok=False):
+    durable_storage_configured = bool(DATABASE_URL) or DB.startswith("/var/data/")
+    blockers = [
+        "full Binance order, fill, commission, balance, and local-ledger reconciliation is not implemented",
+        "partial-fill recovery and restart-safe order lifecycle reconciliation are not implemented",
+        "extended Testnet validation has not been verified",
+        "monitoring and operator alerts have not been verified",
+        "final security and release review is pending",
+    ]
+    if not durable_storage_configured:
+        blockers.append("durable database storage is not configured")
+    elif not database_probe_ok:
+        blockers.append("database write/read probe has not passed in this readiness check")
+    if not FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED:
+        blockers.append("hard order-execution gate is disabled")
+    if TRADING_KILL_SWITCH:
+        blockers.append("master trading kill switch is enabled")
+    if AUTO_TRADE:
+        blockers.append("AUTO_TRADE is enabled; keep it disabled until all gates pass")
+    if MODE == "live" or LIVE_ENABLED:
+        blockers.append("live mode/configuration requires separate final authorization and review")
+    return {
+        "ready": False,
+        "mode": MODE,
+        "symbol": SYMBOL,
+        "database_storage_configured": durable_storage_configured,
+        "database_probe": "passed" if database_probe_ok else "not_verified",
+        "full_exchange_reconciliation_implemented": FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED,
+        "order_execution_ready": False,
+        "blockers": blockers,
+        "note": "This endpoint is diagnostic only and never enables or submits orders.",
+    }
+
+
 @app.get("/status")
 async def status():
     return {
@@ -574,6 +608,25 @@ async def status():
         "strategy": "EMA 9/21 crossover with stop-loss and take-profit",
         "position": get_position(), "note": "Automatic trading requires AUTO_TRADE=true and configured API credentials."
     }
+
+@app.get("/readiness")
+async def readiness():
+    probe_ok = False
+    try:
+        with db() as con:
+            check_id = "readiness-" + uuid.uuid4().hex
+            con.execute("INSERT INTO db_health_checks(check_id, checked_at) VALUES(?,?)",
+                        (check_id, int(time.time())))
+            row = con.execute("SELECT check_id FROM db_health_checks WHERE check_id=?", (check_id,)).fetchone()
+            if not row or row["check_id"] != check_id:
+                raise RuntimeError("database readiness probe mismatch")
+            con.execute("DELETE FROM db_health_checks WHERE check_id=?", (check_id,))
+        probe_ok = True
+    except Exception:
+        probe_ok = False
+    report = readiness_report(probe_ok)
+    return report
+
 
 @app.get("/market")
 async def market():
