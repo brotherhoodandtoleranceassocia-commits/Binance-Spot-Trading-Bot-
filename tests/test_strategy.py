@@ -9,6 +9,9 @@ class StrategyTests(unittest.TestCase):
     def test_rsi_flat_market_is_100(self):
         self.assertEqual(rsi([10] * 16), 100.0)
 
+    def test_rsi_flat_market_is_neutral(self):
+        self.assertEqual(rsi([10] * 16), 50.0)
+
     def test_signal_waits_for_enough_data(self):
         self.assertEqual(signal([1.0] * 20), 'hold')
 
