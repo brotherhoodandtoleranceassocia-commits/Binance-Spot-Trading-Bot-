@@ -1,0 +1,22 @@
+name: Python validation
+
+on:
+  push:
+    branches:
+      - production-foundation
+      - feature/ema-risk-managed-testnet
+  pull_request:
+    branches:
+      - production-foundation
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt
+      - run: python -m compileall -q app.py
+      - run: python -c "import app; assert any(r.path == '/strategy/preview' for r in app.app.routes)"
