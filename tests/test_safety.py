@@ -250,5 +250,20 @@ class OrderFillStatusTests(unittest.TestCase):
         }))
 
 
+class ReadinessReportTests(unittest.TestCase):
+    def test_readiness_never_claims_order_execution_ready(self):
+        report = app.readiness_report(database_probe_ok=True)
+        self.assertFalse(report["ready"])
+        self.assertFalse(report["order_execution_ready"])
+        self.assertFalse(report["full_exchange_reconciliation_implemented"])
+        self.assertTrue(any("full Binance" in item for item in report["blockers"]))
+
+    def test_database_probe_failure_is_reported_as_blocker(self):
+        with patch.object(app, "DATABASE_URL", ""), patch.object(app, "DB", "bot.db"):
+            report = app.readiness_report(database_probe_ok=False)
+        self.assertEqual(report["database_probe"], "not_verified")
+        self.assertTrue(any("durable database storage" in item for item in report["blockers"]))
+
+
 if __name__ == "__main__":
     unittest.main()
