@@ -1,6 +1,9 @@
 import os, time, hmac, hashlib, sqlite3, asyncio
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_DOWN
 from urllib.parse import urlencode
 from contextlib import asynccontextmanager
+
 import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
@@ -10,82 +13,246 @@ MODE = os.getenv("TRADING_MODE", "testnet").lower()
 SYMBOL = os.getenv("SYMBOL", "BTCUSDT").upper()
 AUTO_TRADE = os.getenv("AUTO_TRADE", "false").lower() == "true"
 LIVE_ENABLED = os.getenv("LIVE_TRADING_ENABLED", "false").lower() == "true"
-ORDER_SIZE = float(os.getenv("QUOTE_ORDER_SIZE", "15"))
-MAX_DAILY_LOSS = float(os.getenv("MAX_DAILY_LOSS", "5"))
+ORDER_SIZE = Decimal(os.getenv("QUOTE_ORDER_SIZE", "15"))
+MAX_DAILY_LOSS = Decimal(os.getenv("MAX_DAILY_LOSS", "5"))
+STOP_LOSS_PCT = Decimal(os.getenv("STOP_LOSS_PCT", "1.0"))
+TAKE_PROFIT_PCT = Decimal(os.getenv("TAKE_PROFIT_PCT", "2.0"))
+POLL_SECONDS = max(15, int(os.getenv("POLL_SECONDS", "60")))
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
-BASE_URL = "https://testnet.binance.vision" if MODE == "testnet" else "https://api.binance.com"
 API_KEY = os.getenv("BINANCE_API_KEY", "")
 API_SECRET = os.getenv("BINANCE_API_SECRET", "")
 DB = os.getenv("DATABASE_PATH", "bot.db")
+BASE_URL = "https://testnet.binance.vision" if MODE == "testnet" else "https://api.binance.com"
+trade_lock = asyncio.Lock()
+
+if MODE not in ("testnet", "live"):
+    raise RuntimeError("TRADING_MODE must be testnet or live")
+if ORDER_SIZE <= 0 or MAX_DAILY_LOSS <= 0:
+    raise RuntimeError("Order size and daily loss limit must be positive")
+if STOP_LOSS_PCT <= 0 or TAKE_PROFIT_PCT <= 0:
+    raise RuntimeError("Stop loss and take profit percentages must be positive")
 
 def db():
-    con = sqlite3.connect(DB)
-    con.execute("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, ts INTEGER, kind TEXT, detail TEXT)")
+    con = sqlite3.connect(DB, timeout=20)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("""CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS position (
+        symbol TEXT PRIMARY KEY, qty TEXT NOT NULL, entry_price TEXT NOT NULL,
+        opened_at INTEGER NOT NULL, entry_order_id TEXT)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS trades (
+        id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, symbol TEXT NOT NULL,
+        side TEXT NOT NULL, qty TEXT NOT NULL, price TEXT NOT NULL,
+        realized_pnl TEXT NOT NULL, reason TEXT NOT NULL, order_id TEXT)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS bot_state (
+        key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
     con.commit()
     return con
 
 def log(kind, detail):
     with db() as con:
-        con.execute("INSERT INTO events(ts,kind,detail) VALUES(?,?,?)", (int(time.time()), kind, str(detail)[:1000]))
+        con.execute("INSERT INTO events(ts,kind,detail) VALUES(?,?,?)",
+                    (int(time.time()), kind, str(detail)[:1000]))
         con.commit()
+
+def state_get(key, default=""):
+    with db() as con:
+        row = con.execute("SELECT value FROM bot_state WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+def state_set(key, value):
+    with db() as con:
+        con.execute("INSERT INTO bot_state(key,value) VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (key, str(value)))
+        con.commit()
+
+def get_position():
+    with db() as con:
+        row = con.execute("SELECT * FROM position WHERE symbol=?", (SYMBOL,)).fetchone()
+        return dict(row) if row else None
 
 def require_admin(token):
     if not ADMIN_TOKEN or not hmac.compare_digest(token or "", ADMIN_TOKEN):
         raise HTTPException(401, "Unauthorized")
 
-def signed_params(params):
+def signed_query(params):
     query = urlencode(params)
     signature = hmac.new(API_SECRET.encode(), query.encode(), hashlib.sha256).hexdigest()
     return query + "&signature=" + signature
 
 async def exchange(method, path, params=None, signed=False):
     params = dict(params or {})
-    headers = {}
-    if API_KEY:
-        headers["X-MBX-APIKEY"] = API_KEY
+    headers = {"X-MBX-APIKEY": API_KEY} if API_KEY else {}
+    url = BASE_URL + path
     if signed:
         if not API_KEY or not API_SECRET:
             raise HTTPException(503, "Binance API credentials are not configured")
         params["timestamp"] = int(time.time() * 1000)
         params["recvWindow"] = 5000
-        url = BASE_URL + path + "?" + signed_params(params)
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.request(method, url, headers=headers)
+        url += "?" + signed_query(params)
+        request_params = None
     else:
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.request(method, BASE_URL + path, params=params, headers=headers)
+        request_params = params
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.request(method, url, params=request_params, headers=headers)
     if response.is_error:
         log("exchange_error", response.text)
         raise HTTPException(response.status_code, response.text[:500])
     return response.json()
 
+def ema(values, period):
+    alpha = 2 / (period + 1)
+    result = float(values[0])
+    for value in values[1:]:
+        result = alpha * float(value) + (1 - alpha) * result
+    return result
+
 async def market_snapshot():
     ticker, candles = await asyncio.gather(
         exchange("GET", "/api/v3/ticker/price", {"symbol": SYMBOL}),
-        exchange("GET", "/api/v3/klines", {"symbol": SYMBOL, "interval": "5m", "limit": 30})
+        exchange("GET", "/api/v3/klines", {"symbol": SYMBOL, "interval": "5m", "limit": 100})
     )
-    closes = [float(c[4]) for c in candles]
-    def ema(values, period):
-        alpha = 2 / (period + 1)
-        result = values[0]
-        for value in values[1:]:
-            result = alpha * value + (1 - alpha) * result
-        return result
-    return {"symbol": SYMBOL, "price": float(ticker["price"]), "ema9": ema(closes[-9:], 9),
-            "ema21": ema(closes[-21:], 21), "candle_close_ms": candles[-1][6]}
+    now_ms = int(time.time() * 1000)
+    closed = [c for c in candles if int(c[6]) < now_ms]
+    if len(closed) < 25:
+        raise HTTPException(503, "Not enough closed candles for strategy")
+    closes = [float(c[4]) for c in closed]
+    fast_now, slow_now = ema(closes, 9), ema(closes, 21)
+    fast_prev, slow_prev = ema(closes[:-1], 9), ema(closes[:-1], 21)
+    signal = "BUY" if fast_prev <= slow_prev and fast_now > slow_now else (
+        "SELL" if fast_prev >= slow_prev and fast_now < slow_now else "HOLD")
+    return {
+        "symbol": SYMBOL, "price": float(ticker["price"]),
+        "ema9": fast_now, "ema21": slow_now, "previous_ema9": fast_prev,
+        "previous_ema21": slow_prev, "signal": signal,
+        "candle_close_ms": int(closed[-1][6])
+    }
+
+def daily_realized_pnl():
+    with db() as con:
+        rows = con.execute("SELECT realized_pnl FROM trades WHERE ts >= ?",
+                           (int(datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()),)).fetchall()
+    return sum((Decimal(r["realized_pnl"]) for r in rows), Decimal("0"))
+
+async def symbol_filters():
+    info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": SYMBOL})
+    item = info["symbols"][0]
+    filters = {f["filterType"]: f for f in item["filters"]}
+    lot = filters.get("LOT_SIZE") or filters.get("MARKET_LOT_SIZE")
+    step = Decimal(lot["stepSize"]) if lot else Decimal("0.000001")
+    min_qty = Decimal(lot["minQty"]) if lot else Decimal("0")
+    notional_filter = filters.get("NOTIONAL") or filters.get("MIN_NOTIONAL") or {}
+    min_notional = Decimal(str(notional_filter.get("minNotional", "0")))
+    return step, min_qty, min_notional
+
+def floor_step(value, step):
+    return (Decimal(value) / step).to_integral_value(rounding=ROUND_DOWN) * step
+
+async def place_buy(price, reason):
+    if get_position():
+        return {"skipped": "position already open"}
+    if daily_realized_pnl() <= -MAX_DAILY_LOSS:
+        log("risk_block", "Daily loss limit reached; new entries blocked")
+        return {"skipped": "daily loss limit reached"}
+    if ORDER_SIZE > Decimal("100"):
+        raise HTTPException(400, "Configured order size exceeds hard safety cap of 100 quote units")
+    result = await exchange("POST", "/api/v3/order", {
+        "symbol": SYMBOL, "side": "BUY", "type": "MARKET",
+        "quoteOrderQty": format(ORDER_SIZE, "f")
+    }, signed=True)
+    executed = Decimal(str(result.get("executedQty", "0")))
+    quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
+    if executed <= 0 or quote <= 0:
+        log("order_rejected", result)
+        return {"error": "Buy order returned no executed quantity", "exchange": result}
+    avg = quote / executed
+    net_qty = executed
+    for fill in result.get("fills", []):
+        if fill.get("commissionAsset") == SYMBOL.replace("USDT", ""):
+            net_qty -= Decimal(str(fill.get("commission", "0")))
+    if net_qty <= 0:
+        raise HTTPException(502, "Net filled quantity is invalid")
+    with db() as con:
+        con.execute("INSERT OR REPLACE INTO position(symbol,qty,entry_price,opened_at,entry_order_id) VALUES(?,?,?,?,?)",
+                    (SYMBOL, str(net_qty), str(avg), int(time.time()), str(result.get("orderId", ""))))
+        con.commit()
+    log("auto_buy", {"reason": reason, "order": result})
+    return {"side": "BUY", "qty": str(net_qty), "entry_price": str(avg), "order_id": result.get("orderId")}
+
+async def close_position(price, reason):
+    pos = get_position()
+    if not pos:
+        return {"skipped": "no open position"}
+    step, min_qty, min_notional = await symbol_filters()
+    qty = floor_step(Decimal(pos["qty"]), step)
+    if qty < min_qty or qty * Decimal(str(price)) < min_notional:
+        log("position_dust", {"qty": str(qty), "reason": reason})
+        return {"skipped": "position below exchange minimum; manual review required"}
+    result = await exchange("POST", "/api/v3/order", {
+        "symbol": SYMBOL, "side": "SELL", "type": "MARKET", "quantity": format(qty, "f")
+    }, signed=True)
+    executed = Decimal(str(result.get("executedQty", "0")))
+    quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
+    if executed <= 0 or quote <= 0:
+        log("order_rejected", result)
+        return {"error": "Sell order returned no executed quantity", "exchange": result}
+    exit_price = quote / executed
+    entry_price = Decimal(pos["entry_price"])
+    pnl = (exit_price - entry_price) * executed
+    with db() as con:
+        con.execute("INSERT INTO trades(ts,symbol,side,qty,price,realized_pnl,reason,order_id) VALUES(?,?,?,?,?,?,?,?)",
+                    (int(time.time()), SYMBOL, "SELL", str(executed), str(exit_price), str(pnl), reason, str(result.get("orderId", ""))))
+        con.execute("DELETE FROM position WHERE symbol=?", (SYMBOL,))
+        con.commit()
+    log("auto_sell", {"reason": reason, "pnl_estimate": str(pnl), "order": result})
+    return {"side": "SELL", "qty": str(executed), "price": str(exit_price),
+            "estimated_realized_pnl": str(pnl), "reason": reason, "order_id": result.get("orderId")}
+
+async def strategy_step(snapshot):
+    async with trade_lock:
+        price = Decimal(str(snapshot["price"]))
+        pos = get_position()
+        if pos:
+            entry = Decimal(pos["entry_price"])
+            stop = entry * (Decimal("1") - STOP_LOSS_PCT / Decimal("100"))
+            target = entry * (Decimal("1") + TAKE_PROFIT_PCT / Decimal("100"))
+            if price <= stop:
+                return await close_position(price, "stop_loss")
+            if price >= target:
+                return await close_position(price, "take_profit")
+            if snapshot["signal"] == "SELL":
+                return await close_position(price, "ema_bearish_cross")
+            return {"action": "HOLD_POSITION"}
+        if snapshot["signal"] == "BUY":
+            return await place_buy(price, "ema_bullish_cross")
+        return {"action": "WAIT"}
 
 async def trading_loop():
-    # Intentionally observation-only until a strategy and risk profile are explicitly configured.
     while True:
         try:
             snap = await market_snapshot()
             log("market", snap)
+            if AUTO_TRADE and (MODE == "testnet" or LIVE_ENABLED):
+                # One decision per completed 5-minute candle; persist the marker across restarts.
+                candle = snap["candle_close_ms"]
+                stored_candle = int(state_get("last_strategy_candle", "0"))
+                if candle != stored_candle:
+                    outcome = await strategy_step(snap)
+                    state_set("last_strategy_candle", candle)
+                    log("strategy", outcome)
+                elif get_position():
+                    outcome = await strategy_step({**snap, "signal": "HOLD"})
+                    if outcome.get("side") == "SELL":
+                        log("strategy", outcome)
         except Exception as exc:
             log("loop_error", repr(exc))
-        await asyncio.sleep(60)
+        await asyncio.sleep(POLL_SECONDS)
 
 @asynccontextmanager
 async def lifespan(app):
+    db().close()
     task = asyncio.create_task(trading_loop())
     yield
     task.cancel()
@@ -94,7 +261,7 @@ async def lifespan(app):
     except asyncio.CancelledError:
         pass
 
-app = FastAPI(title="Binance Spot Bot API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Binance Spot Trading Bot", version="2.0.0", lifespan=lifespan)
 
 @app.get("/")
 async def home():
@@ -106,23 +273,44 @@ class OrderRequest(BaseModel):
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "service": "binance-spot-bot"}
+    return {"ok": True, "service": "binance-spot-bot", "version": "2.0.0"}
 
 @app.get("/status")
 async def status():
-    return {"mode": MODE, "symbol": SYMBOL, "auto_trade": AUTO_TRADE,
-            "live_trading_enabled": LIVE_ENABLED, "order_size_limit_usdt": ORDER_SIZE,
-            "daily_loss_limit_usdt": MAX_DAILY_LOSS, "note": "Observation-only until strategy approval."}
+    return {
+        "mode": MODE, "symbol": SYMBOL, "auto_trade": AUTO_TRADE,
+        "live_trading_enabled": LIVE_ENABLED, "order_size_limit_quote": str(ORDER_SIZE),
+        "daily_loss_limit_quote": str(MAX_DAILY_LOSS), "daily_realized_pnl_estimate": str(daily_realized_pnl()),
+        "stop_loss_pct": str(STOP_LOSS_PCT), "take_profit_pct": str(TAKE_PROFIT_PCT),
+        "strategy": "EMA 9/21 crossover with stop-loss and take-profit",
+        "position": get_position(), "note": "Automatic trading requires AUTO_TRADE=true and configured API credentials."
+    }
 
 @app.get("/market")
 async def market():
     return await market_snapshot()
 
+@app.get("/strategy/preview")
+async def strategy_preview():
+    snap = await market_snapshot()
+    return {**snap, "position": get_position(), "daily_realized_pnl_estimate": str(daily_realized_pnl())}
+
+@app.get("/risk")
+async def risk():
+    pnl = daily_realized_pnl()
+    return {
+        "daily_loss_limit_quote": str(MAX_DAILY_LOSS),
+        "daily_realized_pnl_estimate": str(pnl),
+        "new_entries_blocked": pnl <= -MAX_DAILY_LOSS,
+        "stop_loss_pct": str(STOP_LOSS_PCT), "take_profit_pct": str(TAKE_PROFIT_PCT),
+        "open_position": get_position()
+    }
+
 @app.get("/account")
 async def account(x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     if MODE == "live" and not LIVE_ENABLED:
-        raise HTTPException(403, "Live account access is disabled until explicitly enabled in server settings")
+        raise HTTPException(403, "Live account access is disabled")
     return await exchange("GET", "/api/v3/account", signed=True)
 
 @app.post("/orders/market")
@@ -130,17 +318,18 @@ async def market_order(order: OrderRequest, x_admin_token: str = Header(default=
     require_admin(x_admin_token)
     if order.side.upper() not in ("BUY", "SELL"):
         raise HTTPException(400, "side must be BUY or SELL")
-    if order.quote_order_qty > ORDER_SIZE:
+    amount = Decimal(str(order.quote_order_qty))
+    if amount > ORDER_SIZE:
         raise HTTPException(400, "Order exceeds configured QUOTE_ORDER_SIZE")
-    if MODE != "testnet" and not LIVE_ENABLED:
+    if MODE == "live" and not LIVE_ENABLED:
         raise HTTPException(403, "Live trading is disabled")
     if not API_KEY or not API_SECRET:
         raise HTTPException(503, "Binance API credentials are not configured")
     result = await exchange("POST", "/api/v3/order", {
         "symbol": SYMBOL, "side": order.side.upper(), "type": "MARKET",
-        "quoteOrderQty": f"{order.quote_order_qty:.8f}"
+        "quoteOrderQty": format(amount, "f")
     }, signed=True)
-    log("order", result)
+    log("manual_order", result)
     return result
 
 @app.get("/events")
@@ -148,4 +337,11 @@ async def events(x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
     with db() as con:
         rows = con.execute("SELECT ts,kind,detail FROM events ORDER BY id DESC LIMIT 100").fetchall()
-    return [{"timestamp": r[0], "type": r[1], "detail": r[2]} for r in rows]
+    return [{"timestamp": r["ts"], "type": r["kind"], "detail": r["detail"]} for r in rows]
+
+@app.get("/trades")
+async def trades(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as con:
+        rows = con.execute("SELECT * FROM trades ORDER BY id DESC LIMIT 100").fetchall()
+    return [dict(row) for row in rows]
