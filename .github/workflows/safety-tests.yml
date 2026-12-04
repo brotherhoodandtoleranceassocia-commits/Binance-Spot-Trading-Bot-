@@ -19,4 +19,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run strategy and ledger safety tests
-        run: python -m unittest -v test_strategy.py test_trade_ledger.py
+        run: python -m unittest -v test_strategy.py test_trade_ledger.py test_binance_reconcile.py
