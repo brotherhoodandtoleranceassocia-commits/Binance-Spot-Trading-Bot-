@@ -187,6 +187,19 @@ class ExchangeReconciliationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ExecutionGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_buy_is_blocked_until_full_exchange_reconciliation(self):
+        with patch.object(app, "FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED", False), \
+             patch.object(app, "TRADING_KILL_SWITCH", False):
+            result = await app.place_buy(Decimal("60000"), "test")
+        self.assertIn("blocked", result)
+        self.assertIn("full exchange reconciliation", result["blocked"])
+
+    async def test_sell_is_blocked_until_full_exchange_reconciliation(self):
+        with patch.object(app, "FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED", False), \
+             patch.object(app, "TRADING_KILL_SWITCH", False):
+            result = await app.close_position(Decimal("60000"), "test")
+        self.assertIn("blocked", result)
+        self.assertIn("full exchange reconciliation", result["blocked"])
     async def test_manual_orders_are_disabled_pending_fill_reconciliation(self):
         request = app.OrderRequest(side="BUY", quote_order_qty=Decimal("10"))
         with patch.object(app, "require_admin", return_value=None):
