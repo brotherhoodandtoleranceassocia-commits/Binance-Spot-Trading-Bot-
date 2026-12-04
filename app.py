@@ -305,6 +305,28 @@ def buy_size_is_valid(quote_amount, price, step, min_qty, min_notional):
     estimated_qty = floor_step(quote_amount / price, step)
     return quote_amount >= Decimal(str(min_notional)) and estimated_qty >= Decimal(str(min_qty))
 
+async def verify_exchange_state():
+    """Fail closed if exchange state cannot safely support a new order."""
+    try:
+        info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": SYMBOL})
+        market = info["symbols"][0]
+        base_asset = market["baseAsset"]
+        open_orders = await exchange("GET", "/api/v3/openOrders", {"symbol": SYMBOL}, signed=True)
+        if open_orders:
+            return {"ok": False, "reason": "open exchange orders require reconciliation"}
+        account = await exchange("GET", "/api/v3/account", signed=True)
+        balances = {item["asset"]: item for item in account.get("balances", [])}
+        position = get_position()
+        if position:
+            free = Decimal(str(balances.get(base_asset, {}).get("free", "0")))
+            required = Decimal(str(position["qty"]))
+            if free < required:
+                return {"ok": False, "reason": "free exchange balance is below the tracked position"}
+        return {"ok": True}
+    except Exception as exc:
+        log("exchange_reconciliation_failed", repr(exc))
+        return {"ok": False, "reason": "exchange state could not be verified"}
+
 async def place_buy(price, reason):
     if TRADING_KILL_SWITCH:
         return {"blocked": "master kill switch is enabled"}
@@ -312,6 +334,10 @@ async def place_buy(price, reason):
         return {"blocked": "live trading is disabled"}
     if get_position():
         return {"skipped": "position already open"}
+    reconciliation = await verify_exchange_state()
+    if not reconciliation["ok"]:
+        log("order_blocked_reconciliation", reconciliation["reason"])
+        return {"blocked": reconciliation["reason"]}
     if daily_loss_limit_reached(daily_realized_pnl(), MAX_DAILY_LOSS):
         log("risk_block", "Daily loss limit reached; new entries blocked")
         return {"skipped": "daily loss limit reached"}
@@ -371,6 +397,10 @@ async def close_position(price, reason):
     pos = get_position()
     if not pos:
         return {"skipped": "no open position"}
+    reconciliation = await verify_exchange_state()
+    if not reconciliation["ok"]:
+        log("order_blocked_reconciliation", reconciliation["reason"])
+        return {"blocked": reconciliation["reason"]}
     step, min_qty, min_notional = await symbol_filters()
     qty = floor_step(Decimal(pos["qty"]), step)
     if qty < min_qty or qty * Decimal(str(price)) < min_notional:
@@ -574,6 +604,9 @@ async def market_order(order: OrderRequest, x_admin_token: str = Header(default=
         raise HTTPException(403, "Live trading is disabled")
     if TRADING_KILL_SWITCH:
         raise HTTPException(423, "Trading is disabled by the master kill switch")
+    reconciliation = await verify_exchange_state()
+    if not reconciliation["ok"]:
+        raise HTTPException(409, reconciliation["reason"])
     if not API_KEY or not API_SECRET:
         raise HTTPException(503, "Binance API credentials are not configured")
     client_id = "manual-" + uuid.uuid4().hex
