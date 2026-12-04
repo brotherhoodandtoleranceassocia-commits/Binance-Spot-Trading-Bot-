@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     take_profit_pct: float = Field(default=0.04, gt=0, lt=0.5)
     max_daily_loss_quote: float = Field(default=10, gt=0)
     poll_seconds: int = Field(default=20, ge=5, le=3600)
+    state_db_path: str = 'data/bot_state.sqlite3'
 
     @property
     def live_enabled(self) -> bool:
