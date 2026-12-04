@@ -1,0 +1,31 @@
+name: Build Android APK
+on:
+  push:
+    branches: [android-apk]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Create temporary signing key
+        run: keytool -genkeypair -v -keystore "$RUNNER_TEMP/bot-release.jks" -storepass changeit -keypass changeit -alias botrelease -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Binance Spot Bot, OU=Mobile, O=Community, L=Amman, S=Amman, C=JO"
+      - name: Build signed release APK
+        run: |
+          ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/bot-release.jks" ANDROID_KEYSTORE_PASSWORD=changeit ANDROID_KEY_ALIAS=botrelease ANDROID_KEY_PASSWORD=changeit gradle --no-daemon assembleRelease
+      - name: Publish APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Binance-Spot-Bot-Android-APK
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
