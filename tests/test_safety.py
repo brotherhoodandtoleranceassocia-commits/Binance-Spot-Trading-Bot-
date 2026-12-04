@@ -150,6 +150,42 @@ class CommissionConversionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["total_quote"], Decimal("0.001"))
 
 
+class ExchangeReconciliationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_open_exchange_order_blocks_execution(self):
+        async def fake_exchange(method, path, params=None, signed=False):
+            if path == "/api/v3/exchangeInfo":
+                return {"symbols": [{"baseAsset": "BTC", "quoteAsset": "USDT"}]}
+            if path == "/api/v3/openOrders":
+                return [{"orderId": 123, "status": "NEW"}]
+            raise AssertionError("account must not be queried when open orders exist")
+
+        with patch.object(app, "exchange", side_effect=fake_exchange):
+            result = await app.verify_exchange_state()
+        self.assertFalse(result["ok"])
+        self.assertIn("open exchange orders", result["reason"])
+
+    async def test_tracked_position_requires_sufficient_free_balance(self):
+        async def fake_exchange(method, path, params=None, signed=False):
+            if path == "/api/v3/exchangeInfo":
+                return {"symbols": [{"baseAsset": "BTC", "quoteAsset": "USDT"}]}
+            if path == "/api/v3/openOrders":
+                return []
+            if path == "/api/v3/account":
+                return {"balances": [{"asset": "BTC", "free": "0.1", "locked": "0"}]}
+            raise AssertionError("unexpected exchange call")
+
+        with patch.object(app, "get_position", return_value={"qty": "0.2"}):
+            with patch.object(app, "exchange", side_effect=fake_exchange):
+                result = await app.verify_exchange_state()
+        self.assertFalse(result["ok"])
+        self.assertIn("below the tracked position", result["reason"])
+
+    async def test_exchange_verification_failure_blocks_execution(self):
+        with patch.object(app, "exchange", side_effect=RuntimeError("offline")):
+            result = await app.verify_exchange_state()
+        self.assertFalse(result["ok"])
+
+
 class ExecutionGateTests(unittest.IsolatedAsyncioTestCase):
     async def test_place_buy_is_blocked_by_kill_switch(self):
         old = app.TRADING_KILL_SWITCH
