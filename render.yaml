@@ -17,5 +17,11 @@ services:
         value: "15"
       - key: MAX_DAILY_LOSS
         value: "5"
+      - key: STOP_LOSS_PCT
+        value: "1.0"
+      - key: TAKE_PROFIT_PCT
+        value: "2.0"
+      - key: POLL_SECONDS
+        value: "60"
       - key: ADMIN_TOKEN
         generateValue: true
