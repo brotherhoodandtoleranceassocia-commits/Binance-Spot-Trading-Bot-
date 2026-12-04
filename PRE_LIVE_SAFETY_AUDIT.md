@@ -50,3 +50,9 @@
 - Added stale-candle rejection (10-minute maximum age by default) and meaningful daily-loss boundary tests.
 - GitHub Actions run for the latest test commit completed successfully: compileall and unit-test discovery passed.
 - These changes exist only on `safety-audit-2026-12-05`; Render remains configured to deploy `production-foundation`. No deployment or live trading was enabled.
+
+
+## Additional validation added
+- Market BUY sizing now checks Binance `MARKET_LOT_SIZE` (preferred for market orders) and the exchange minimum notional before submitting.
+- Added tests for valid minimum sizing, insufficient quote notional, insufficient market quantity, and invalid zero step size.
+- GitHub Actions passed for commit `dfd462050a2e7e7b3142f4e31a61a2b70ee0f886`, including compileall and unittest discovery. The later README-only documentation commit has its own workflow queued at the time of this update.
