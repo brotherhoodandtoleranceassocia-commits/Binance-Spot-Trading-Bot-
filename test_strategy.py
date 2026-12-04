@@ -1,9 +1,23 @@
 import unittest
 
-from strategy import StrategyConfig, crossover_signal, ema, risk_allows_order
+from strategy import StrategyConfig, completed_candle_closes, crossover_signal, ema, risk_allows_order
 
 
 class StrategyTests(unittest.TestCase):
+    def test_completed_candle_filter_excludes_open_candle(self):
+        candles = [
+            [0, 0, 0, 0, "100", 0, 1000],
+            [0, 0, 0, 0, "101", 0, 2000],
+            [0, 0, 0, 0, "999", 0, 3000],
+        ]
+        closes, latest = completed_candle_closes(candles, 3000)
+        self.assertEqual(closes, [100.0, 101.0])
+        self.assertEqual(latest, 2000)
+
+    def test_completed_candle_filter_rejects_malformed_data(self):
+        with self.assertRaises(ValueError):
+            completed_candle_closes([[0, 0, 0]], 5000)
+
     def test_ema_rejects_insufficient_data(self):
         with self.assertRaises(ValueError):
             ema([100], 9)
