@@ -236,12 +236,14 @@ async def trading_loop():
         try:
             snap = await market_snapshot()
             log("market", snap)
-            if AUTO_TRADE:
-                # One decision per completed 5-minute candle; protective exits are also checked each poll.
+            if AUTO_TRADE and (MODE == "testnet" or LIVE_ENABLED):
+                # One decision per completed 5-minute candle; persist the marker across restarts.
                 candle = snap["candle_close_ms"]
-                if candle != last_candle:
-                    last_candle = candle
+                stored_candle = int(state_get("last_strategy_candle", "0"))
+                if candle != stored_candle:
                     outcome = await strategy_step(snap)
+                    state_set("last_strategy_candle", candle)
+                    last_candle = candle
                     log("strategy", outcome)
                 elif get_position():
                     outcome = await strategy_step({**snap, "signal": "HOLD"})
@@ -332,11 +334,6 @@ async def market_order(order: OrderRequest, x_admin_token: str = Header(default=
     }, signed=True)
     log("manual_order", result)
     return result
-
-@app.get("/account", include_in_schema=False)
-async def account_duplicate(x_admin_token: str = Header(default="")):
-    require_admin(x_admin_token)
-    return await exchange("GET", "/api/v3/account", signed=True)
 
 @app.get("/events")
 async def events(x_admin_token: str = Header(default="")):
