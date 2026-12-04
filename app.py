@@ -2,10 +2,12 @@ import os, time, hmac, hashlib, sqlite3, asyncio
 from urllib.parse import urlencode
 from contextlib import asynccontextmanager
 import httpx
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from strategy import completed_candle_closes, ema
+from trade_ledger import connect as connect_ledger, LedgerError
+from binance_reconcile import ingest_my_trades
 
 MODE = os.getenv("TRADING_MODE", "testnet").lower()
 SYMBOL = os.getenv("SYMBOL", "BTCUSDT").upper()
@@ -144,6 +146,38 @@ async def market_order(order: OrderRequest, x_admin_token: str = Header(default=
         "quoteOrderQty": f"{order.quote_order_qty:.8f}"
     }, signed=True)
     log("order", result)
+    return result
+
+
+@app.post("/reconcile")
+async def reconcile_trades(from_id: int = Query(default=0, ge=0),
+                           x_admin_token: str = Header(default="")):
+    """Read-only import of one page of Binance Spot fills; never places orders."""
+    require_admin(x_admin_token)
+    if not API_KEY or not API_SECRET:
+        raise HTTPException(503, "Binance API credentials are not configured")
+    info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": SYMBOL})
+    symbols = info.get("symbols", [])
+    match = next((item for item in symbols if item.get("symbol") == SYMBOL), None)
+    if not match:
+        raise HTTPException(404, "Configured symbol is not available in this Binance environment")
+    trades = await exchange("GET", "/api/v3/myTrades",
+                            {"symbol": SYMBOL, "fromId": from_id, "limit": 1000},
+                            signed=True)
+    ledger = connect_ledger(DB)
+    try:
+        result = ingest_my_trades(
+            ledger, symbol=SYMBOL, base_asset=match["baseAsset"],
+            quote_asset=match["quoteAsset"], trades=trades)
+    except LedgerError as exc:
+        log("reconciliation_blocked", str(exc))
+        raise HTTPException(409, str(exc))
+    finally:
+        ledger.close()
+    result.update({"symbol": SYMBOL, "read_only": True,
+                   "complete": len(trades) < 1000,
+                   "note": "If complete is false, call again with next_from_id. Unsupported fee assets block reconciliation."})
+    log("reconciliation_page", result)
     return result
 
 @app.get("/events")
