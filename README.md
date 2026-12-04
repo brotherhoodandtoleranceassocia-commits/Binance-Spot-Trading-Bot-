@@ -27,7 +27,7 @@ Strategy and risk settings:
 - `LIVE_TRADING_ENABLED=false` (do not enable for Testnet).
 - `SYMBOL=BTCUSDT`
 - `QUOTE_ORDER_SIZE=15` (per-entry quote amount; hard cap is 100).
-- `MAX_DAILY_LOSS=5` (realized-loss threshold in quote currency; estimate excludes fees).
+- `MAX_DAILY_LOSS=5` (realized-loss threshold in quote currency; fee-adjusted estimate depends on complete Binance fill/commission data).
 - `STOP_LOSS_PCT=1.0`
 - `TAKE_PROFIT_PCT=2.0`
 - `POLL_SECONDS=60`
@@ -43,6 +43,8 @@ Strategy and risk settings:
 - `POST /orders/market`: protected manual market order.
 
 ## Important limitations before live use
-This strategy is an example rule set, not a validated profitable system and not investment advice. EMA crossovers can lose money in sideways or fast markets. PnL is an estimate and currently excludes commissions and slippage. Partial fills, exchange outages, and network failures require additional reconciliation and alerting.
+This strategy is an example rule set, not a validated profitable system and not investment advice. EMA crossovers can lose money in sideways or fast markets. Reported PnL is an estimate: commission conversion is handled when Binance supplies fill-level commission details, but slippage, incomplete fills, and reconciliation gaps can still affect results. No profit or loss outcome is guaranteed.
 
-The current SQLite database is local to the service. Render's free web service does not provide durable local storage, so bot state and history can be lost on restart/redeploy. Do not enable unattended automatic trading on this free deployment. Before any live deployment, move state to durable storage (managed PostgreSQL or a persistent disk), test on Testnet over an extended period, verify order reconciliation and fees, add alerts, and review all risk limits. API keys must be restricted to Spot trading only, with withdrawals disabled. Never put keys in GitHub.
+The app supports PostgreSQL through `DATABASE_URL` and SQLite through `DATABASE_PATH`. SQLite on Render's free web service is ephemeral; state and history can be lost on restart or redeploy. Do not enable unattended automatic trading until a durable Neon/Postgres connection is configured and verified on the deployed service. A pre-order safety gate now blocks execution when open orders exist, the exchange account cannot be verified, or available base-asset balance is below the tracked position. This is a conservative check, not complete reconciliation of all fills and account activity.
+
+Before any live deployment: complete full order/fill reconciliation (including partial fills and manual orders), verify restart recovery against durable PostgreSQL, add monitoring and alerts, run extended Testnet operation, and review all risk limits. API keys must be restricted to Spot trading only, with withdrawals disabled. Never put keys in GitHub.
