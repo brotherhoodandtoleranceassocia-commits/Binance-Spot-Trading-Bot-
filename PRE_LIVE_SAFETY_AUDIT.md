@@ -64,3 +64,9 @@
 - Added async regression tests proving the internal buy and sell functions return blocked while the master kill switch is enabled.
 - CI for the execution-gate code commit `555f0c7335b441a421c88bec207e9c3c0f96336f` completed successfully (compileall and unittest discovery). The subsequent test-only commit is saved on this branch; its own workflow run was not yet returned by GitHub when checked.
 - Still not production-ready: this does not replace full account/balance/open-order/trade reconciliation, fee-aware PnL, persistent state, or extended Testnet validation.
+
+
+## Manual-order fail-closed guard (2026-12-05)
+- The authenticated `POST /orders/market` endpoint now returns HTTP 423 and does not submit an exchange order. Manual order responses previously bypassed the bot's durable position/trade and commission accounting.
+- Added a regression test that asserts the endpoint remains blocked pending full fill reconciliation.
+- This is a safety restriction, not a completed manual-order reconciliation implementation. The endpoint must remain disabled until fills, fees, partial fills, uncertain outcomes, and restart recovery are handled consistently with the automated paths.
