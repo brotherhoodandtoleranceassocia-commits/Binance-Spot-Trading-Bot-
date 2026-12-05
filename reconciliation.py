@@ -203,3 +203,54 @@ def validate_paginated_order_trades(
         "trade_count": len(all_rows),
         "aggregate": aggregate,
     }
+
+
+def validate_recovered_order(order, intent):
+    """Validate a read-only GET /api/v3/order result against a durable intent.
+
+    Returns whether fill history is required. This never authorizes resubmission
+    or execution; missing/ambiguous exchange evidence raises ReconciliationError.
+    """
+    if not isinstance(order, dict) or not isinstance(intent, dict):
+        raise ReconciliationError("exchange order and durable intent are required")
+    expected_client_id = str(intent.get("client_order_id", ""))
+    actual_client_id = str(order.get("clientOrderId", ""))
+    if not expected_client_id or actual_client_id != expected_client_id:
+        raise ReconciliationError("exchange client order id does not match durable intent")
+    if str(order.get("symbol", "")).upper() != str(intent.get("symbol", "")).upper():
+        raise ReconciliationError("exchange order symbol does not match durable intent")
+    if str(order.get("side", "")).upper() != str(intent.get("side", "")).upper():
+        raise ReconciliationError("exchange order side does not match durable intent")
+    order_id = order.get("orderId")
+    if order_id is None or str(order_id).strip() == "":
+        raise ReconciliationError("exchange order id is missing")
+
+    status = str(order.get("status", "")).upper()
+    allowed = {"NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "REJECTED", "EXPIRED"}
+    if status not in allowed:
+        raise ReconciliationError("exchange order status is not recognized")
+    try:
+        executed = Decimal(str(order.get("executedQty", "0")))
+        quote = Decimal(str(order.get("cummulativeQuoteQty", "0")))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ReconciliationError("invalid exchange order execution totals") from exc
+    if (not executed.is_finite() or not quote.is_finite()
+            or executed < 0 or quote < 0):
+        raise ReconciliationError("invalid exchange order execution totals")
+    if (executed == 0) != (quote == 0):
+        raise ReconciliationError("exchange order totals are internally inconsistent")
+    if status == "FILLED" and executed <= 0:
+        raise ReconciliationError("filled order has no executed quantity")
+    if status in {"PARTIALLY_FILLED", "NEW"} and executed > 0 and status == "NEW":
+        raise ReconciliationError("NEW order unexpectedly reports executed quantity")
+
+    terminal_no_fill = status in {"CANCELED", "REJECTED", "EXPIRED"} and executed == 0
+    return {
+        "order_id": str(order_id),
+        "status": status,
+        "executed_qty": executed,
+        "cumulative_quote_qty": quote,
+        "requires_fill_reconciliation": executed > 0,
+        "terminal_without_fills": terminal_no_fill,
+        "resolved": terminal_no_fill,
+    }
