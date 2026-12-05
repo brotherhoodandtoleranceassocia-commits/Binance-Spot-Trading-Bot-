@@ -723,7 +723,7 @@ app = FastAPI(title="Binance Spot Trading Bot", version="2.0.0", lifespan=lifesp
 
 @app.api_route("/", methods=["HEAD"], include_in_schema=False)
 async def home_head():
-    return RedirectResponse(url="/docs", status_code=302)
+    return RedirectResponse(url="/health", status_code=302)
 
 @app.get("/")
 async def home():
