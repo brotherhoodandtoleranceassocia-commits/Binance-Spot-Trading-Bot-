@@ -2,7 +2,6 @@
 
 All fixtures are local SQLite data. No Binance request or order is submitted.
 """
-import json
 import sqlite3
 import unittest
 from decimal import Decimal
@@ -30,6 +29,7 @@ def buy_fill(trade_id=10, *, order_id=77, qty="1", quote="100",
         "id": trade_id, "orderId": order_id, "price": "100",
         "qty": qty, "quoteQty": quote, "commission": commission,
         "commissionAsset": commission_asset, "time": 1700000000000,
+        "isBuyer": True,
     }
 
 
@@ -200,8 +200,10 @@ class AtomicBookingTests(unittest.TestCase):
     def test_booking_key_cannot_be_reused_for_another_order(self):
         from ledger import LedgerConflict
         self.book()
+        self.con.execute("UPDATE accounting_bookings SET order_id='66' WHERE client_order_id='client-77'")
+        self.con.commit()
         with self.assertRaises(LedgerConflict):
-            self.book(order_id="78")
+            self.book()
 
 
 if __name__ == "__main__":
