@@ -151,6 +151,18 @@ class CommissionConversionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ExchangeReconciliationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unresolved_local_intent_blocks_before_exchange_access(self):
+        unresolved = [{"client_order_id": "pending", "status": "FILLED",
+                       "accounting_status": "PENDING"}]
+        with patch.object(app, "db") as db_mock:
+            db_mock.return_value.__enter__.return_value = object()
+            with patch.object(app, "list_unresolved_order_intents", return_value=unresolved), \
+                 patch.object(app, "exchange", new_callable=AsyncMock) as exchange_mock:
+                result = await app.verify_exchange_state()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["unresolved_count"], 1)
+        exchange_mock.assert_not_awaited()
+
     async def test_open_exchange_order_blocks_execution(self):
         async def fake_exchange(method, path, params=None, signed=False):
             if path == "/api/v3/exchangeInfo":
