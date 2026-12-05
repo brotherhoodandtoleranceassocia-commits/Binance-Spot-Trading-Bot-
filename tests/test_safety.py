@@ -224,6 +224,40 @@ class AccountSnapshotEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(route.path == "/reconciliation/account" for route in app.app.routes))
 
 
+    async def test_symbol_history_endpoint_uses_signed_get_only_and_never_claims_account_complete(self):
+        calls = []
+        async def fake_exchange(method, path, params=None, signed=False):
+            calls.append((method, path, params, signed))
+            self.assertEqual(method, "GET")
+            self.assertEqual(path, "/api/v3/myTrades")
+            self.assertTrue(signed)
+            return [{"id": 101, "symbol": "BTCUSDT"}]
+
+        with patch.object(app, "require_admin"), \
+             patch.object(app, "API_KEY", "test-key"), \
+             patch.object(app, "API_SECRET", "test-secret"), \
+             patch.object(app, "exchange", side_effect=fake_exchange):
+            report = await app.symbol_history_reconciliation("BTCUSDT", "test-admin")
+
+        self.assertEqual(calls[0][2], {"symbol": "BTCUSDT", "fromId": 0, "limit": 1000})
+        self.assertTrue(report["pagination_exhausted"])
+        self.assertFalse(report["lifetime_coverage_proven"])
+        self.assertFalse(report["account_history_complete"])
+        self.assertFalse(report["order_execution_ready"])
+        self.assertFalse(report["writes_performed"])
+        self.assertTrue(any(route.path == "/reconciliation/history/{symbol}" for route in app.app.routes))
+
+    async def test_symbol_history_endpoint_rejects_invalid_symbol_before_exchange(self):
+        with patch.object(app, "require_admin"), \
+             patch.object(app, "API_KEY", "test-key"), \
+             patch.object(app, "API_SECRET", "test-secret"), \
+             patch.object(app, "exchange", new_callable=AsyncMock) as exchange_mock:
+            with self.assertRaises(app.HTTPException) as raised:
+                await app.symbol_history_reconciliation("../BTC", "test-admin")
+        self.assertEqual(raised.exception.status_code, 400)
+        exchange_mock.assert_not_awaited()
+
+
 class ExecutionGateTests(unittest.IsolatedAsyncioTestCase):
     async def test_buy_is_blocked_before_any_exchange_request(self):
         with patch.object(app, "FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED", False), \
