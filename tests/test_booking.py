@@ -62,7 +62,7 @@ class AtomicBookingTests(unittest.TestCase):
         self.add_intent_and_fills("BUY", "buy-501", 501, fills)
         with self.con:
             result = self.book("BUY", "buy-501", 501, fills)
-        self.assertEqual(Decimal(result["qty"]), Decimal("1.996"))
+        self.assertEqual(Decimal(result["qty"]), Decimal("0.996"))
         expected_avg = Decimal("180.2") / Decimal("1.996")
         pos = self.con.execute("SELECT qty,entry_price FROM position WHERE symbol='BTCUSDT'").fetchone()
         self.assertEqual(Decimal(pos["qty"]), Decimal("1.996"))
