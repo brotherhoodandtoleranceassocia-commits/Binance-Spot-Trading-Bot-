@@ -306,9 +306,11 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
             result = await app.recover_one_order_intent(intent)
         fills.assert_awaited_once_with(order, "bot-recovery-test", "BUY", allow_partial=True)
         update.assert_called_once()
+        self.assertEqual(update.call_args.args[2], "UNKNOWN")
         self.assertEqual(result["status"], "FILLED")
         self.assertTrue(result["fills_reconciled"])
-        self.assertTrue(result["resolved"])
+        self.assertFalse(result["resolved"])
+        self.assertFalse(result["local_accounting_reconciled"])
 
     async def test_partially_filled_order_stays_unresolved_after_current_fills_match(self):
         intent = {
@@ -332,9 +334,11 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
                         result = await app.recover_one_order_intent(intent)
         fills.assert_awaited_once_with(order, "bot-partial-recovery", "BUY", allow_partial=True)
         update.assert_called_once()
+        self.assertEqual(update.call_args.args[2], "PARTIALLY_FILLED")
         self.assertEqual(result["status"], "PARTIALLY_FILLED")
         self.assertTrue(result["fills_reconciled"])
         self.assertFalse(result["resolved"])
+        self.assertFalse(result["local_accounting_reconciled"])
         exchange_mock.assert_awaited_once()
 
 if __name__ == "__main__":
