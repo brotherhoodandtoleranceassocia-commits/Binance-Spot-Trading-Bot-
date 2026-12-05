@@ -99,6 +99,20 @@ def book_reconciled_order(
         result["already_booked"] = True
         return result
 
+    # Legacy releases updated positions/trades outside a booking transaction
+    # and left their order intents pending. Never replay those orders blindly.
+    legacy_trade = con.execute(
+        "SELECT 1 FROM trades WHERE order_id=? LIMIT 1", (order_id,)
+    ).fetchone()
+    legacy_position = con.execute(
+        "SELECT 1 FROM position WHERE symbol=? AND entry_order_id=? LIMIT 1",
+        (symbol, order_id),
+    ).fetchone()
+    if legacy_trade is not None or legacy_position is not None:
+        raise AccountingError(
+            "legacy order may already be reflected in local accounting; manual reconciliation required"
+        )
+
     existing = con.execute(
         "SELECT qty,entry_price,opened_at,entry_order_id FROM position WHERE symbol=?",
         (symbol,),
