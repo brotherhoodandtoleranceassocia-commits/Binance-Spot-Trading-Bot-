@@ -189,8 +189,8 @@ def mark_interrupted_submissions_unknown(con, now):
 def list_unresolved_order_intents(con, symbol=None):
     sql = ("SELECT client_order_id,symbol,side,requested_amount,amount_kind,status,"
            "accounting_status,exchange_order_id,created_at,updated_at FROM order_intents "
-           "WHERE status IN ('SUBMITTING','UNKNOWN','NEW','PARTIALLY_FILLED') "
-           "OR accounting_status='PENDING'")
+           "WHERE (status IN ('SUBMITTING','UNKNOWN','NEW','PARTIALLY_FILLED') "
+           "OR accounting_status='PENDING')")
     params = ()
     if symbol is not None:
         sql += " AND symbol=?"
