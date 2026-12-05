@@ -59,6 +59,10 @@ def initialize_ledger(con):
         result_json TEXT NOT NULL,
         booked_at BIGINT NOT NULL
     )""")
+    con.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_accounting_bookings_exchange_order "
+        "ON accounting_bookings(symbol,order_id)"
+    )
     con.commit()
 
 
