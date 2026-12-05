@@ -156,3 +156,52 @@ class PaginatedTradeHistoryTests(unittest.TestCase):
         ]
         with self.assertRaises(ReconciliationError):
             validate_paginated_order_trades(pages, 7, "BTC", "USDT", 1)
+
+
+class RecoveredOrderValidationTests(unittest.TestCase):
+    def setUp(self):
+        from reconciliation import validate_recovered_order
+        self.validate = validate_recovered_order
+        self.intent = {
+            "client_order_id": "bot-recovery-1",
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+        }
+        self.order = {
+            "clientOrderId": "bot-recovery-1",
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "orderId": 501,
+            "status": "FILLED",
+            "executedQty": "0.01",
+            "cummulativeQuoteQty": "500",
+        }
+
+    def test_matching_filled_order_requires_fill_reconciliation(self):
+        result = self.validate(self.order, self.intent)
+        self.assertTrue(result["requires_fill_reconciliation"])
+        self.assertFalse(result["resolved"])
+        self.assertEqual(result["order_id"], "501")
+
+    def test_verified_terminal_zero_fill_can_be_resolved(self):
+        order = dict(self.order, status="CANCELED", executedQty="0",
+                     cummulativeQuoteQty="0")
+        result = self.validate(order, self.intent)
+        self.assertTrue(result["terminal_without_fills"])
+        self.assertTrue(result["resolved"])
+
+    def test_client_id_symbol_and_side_mismatches_fail_closed(self):
+        for patch in ({"clientOrderId": "other"}, {"symbol": "ETHUSDT"},
+                      {"side": "SELL"}):
+            with self.subTest(patch=patch), self.assertRaises(ReconciliationError):
+                self.validate(dict(self.order, **patch), self.intent)
+
+    def test_unknown_or_inconsistent_order_state_fails_closed(self):
+        for patch in ({"status": "PENDING_CANCEL"},
+                      {"status": "FILLED", "executedQty": "0",
+                       "cummulativeQuoteQty": "0"},
+                      {"status": "NEW", "executedQty": "0.1",
+                       "cummulativeQuoteQty": "10"},
+                      {"executedQty": "-1"}):
+            with self.subTest(patch=patch), self.assertRaises(ReconciliationError):
+                self.validate(dict(self.order, **patch), self.intent)
