@@ -270,5 +270,46 @@ class ReadinessReportTests(unittest.TestCase):
         self.assertTrue(any("durable database storage" in item for item in report["blockers"]))
 
 
+class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unknown_exchange_order_is_kept_unresolved(self):
+        intent = {
+            "client_order_id": "bot-unknown-1", "symbol": "BTCUSDT",
+            "side": "BUY", "status": "UNKNOWN",
+        }
+        async def missing_order(*args, **kwargs):
+            raise app.HTTPException(400, '{"code":-2013,"msg":"Order does not exist."}')
+        with patch.object(app, "exchange", side_effect=missing_order), \\
+             patch.object(app, "log"):
+            result = await app.recover_one_order_intent(intent)
+        self.assertFalse(result["resolved"])
+        self.assertEqual(result["status"], "UNKNOWN")
+
+    async def test_filled_order_is_not_resolved_before_fills_are_reconciled(self):
+        intent = {
+            "client_order_id": "bot-recovery-test", "symbol": "BTCUSDT",
+            "side": "BUY", "status": "UNKNOWN",
+        }
+        order = {
+            "clientOrderId": "bot-recovery-test", "symbol": "BTCUSDT",
+            "side": "BUY", "orderId": 77, "status": "FILLED",
+            "executedQty": "0.01", "cummulativeQuoteQty": "500",
+        }
+        class DummyConnection:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+        with patch.object(app, "exchange", new_callable=AsyncMock, return_value=order), \\
+             patch.object(app, "reconcile_order_fills", new_callable=AsyncMock) as fills, \\
+             patch.object(app, "db", return_value=DummyConnection()), \\
+             patch.object(app, "update_order_intent") as update:
+            result = await app.recover_one_order_intent(intent)
+        fills.assert_awaited_once_with(order, "bot-recovery-test", "BUY", allow_partial=True)
+        update.assert_called_once()
+        self.assertEqual(result["status"], "FILLED")
+        self.assertTrue(result["fills_reconciled"])
+        self.assertFalse(result["resolved"] is False)
+
+
 if __name__ == "__main__":
     unittest.main()
