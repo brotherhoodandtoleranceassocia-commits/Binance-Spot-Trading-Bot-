@@ -13,6 +13,7 @@ from accounting import calculate_sell_ledger_projection
 from booking import book_reconciled_order
 from account_reconciliation import build_account_snapshot_report
 from history_audit import fetch_symbol_trade_history, HistoryAuditError
+from symbol_coverage import collect_local_symbols
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
@@ -885,6 +886,83 @@ async def symbol_history_reconciliation(symbol: str, x_admin_token: str = Header
     except Exception:
         log("symbol_history_audit_failed", f"{market}: read-only history request failed")
         raise HTTPException(503, "Symbol trade history could not be safely audited; no writes were performed")
+
+
+@app.get("/reconciliation/history")
+async def account_history_coverage(max_symbols: int = 10, x_admin_token: str = Header(default="")):
+    """Read-only bounded audit of symbols evidenced by local records."""
+    require_admin(x_admin_token)
+    if not 1 <= max_symbols <= 25:
+        raise HTTPException(400, "max_symbols must be between 1 and 25")
+    if not API_KEY or not API_SECRET:
+        raise HTTPException(503, "Read-only Binance API credentials are not configured")
+
+    try:
+        with db() as con:
+            positions = con.execute("SELECT symbol FROM position").fetchall()
+            trades_local = con.execute("SELECT DISTINCT symbol FROM trades").fetchall()
+            intents = con.execute("SELECT DISTINCT symbol FROM order_intents").fetchall()
+            fills = con.execute("SELECT DISTINCT symbol FROM exchange_fills").fetchall()
+        universe = collect_local_symbols(
+            [SYMBOL],
+            [row["symbol"] for row in positions],
+            [row["symbol"] for row in trades_local],
+            [row["symbol"] for row in intents],
+            [row["symbol"] for row in fills],
+        )
+    except Exception:
+        log("account_history_universe_failed", "local symbol sources could not be read")
+        raise HTTPException(503, "Local symbol coverage could not be safely determined")
+
+    requested = universe["symbols"]
+    selected = requested[:max_symbols]
+    not_queried = requested[max_symbols:]
+    results = []
+    queried = []
+    unknown = []
+    for market in selected:
+        try:
+            info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": market})
+            entries = info.get("symbols", []) if isinstance(info, dict) else []
+            if len(entries) != 1 or entries[0].get("symbol") != market:
+                unknown.append(market)
+                results.append({"symbol": market, "status": "unknown_or_unlisted",
+                                "history_queried": False, "writes_performed": False})
+                continue
+
+            async def fetch_page(request_symbol, from_id, limit):
+                return await exchange(
+                    "GET", "/api/v3/myTrades",
+                    {"symbol": request_symbol, "fromId": from_id, "limit": limit},
+                    signed=True,
+                )
+
+            report = await fetch_symbol_trade_history(
+                fetch_page, symbol=market, from_id=0, page_limit=1000, max_pages=100
+            )
+            queried.append(market)
+            results.append({"symbol": market, "status": "pagination_exhausted",
+                            "history_queried": True, "audit": report})
+        except Exception:
+            results.append({"symbol": market, "status": "audit_failed_or_incomplete",
+                            "history_queried": False, "writes_performed": False})
+
+    return {
+        "source_scope": "symbols found in local positions, trades, order intents, fills, plus configured SYMBOL",
+        "requested_symbols": requested,
+        "queried_symbols": queried,
+        "not_queried_symbols": not_queried,
+        "unknown_symbols": unknown,
+        "invalid_local_symbol_values": universe["invalid_values"],
+        "results": results,
+        "request_budget": {"max_symbols": max_symbols, "max_history_pages_per_symbol": 100,
+                           "max_trade_history_requests": max_symbols * 100},
+        "account_history_complete": False,
+        "lifetime_coverage_proven": False,
+        "order_execution_ready": False,
+        "writes_performed": False,
+        "note": "Local records cannot reveal symbols never previously tracked. This bounded audit is not an all-account history proof.",
+    }
 
 
 @app.get("/reconciliation/account")
