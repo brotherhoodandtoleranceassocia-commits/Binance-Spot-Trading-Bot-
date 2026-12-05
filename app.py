@@ -719,7 +719,7 @@ async def lifespan(app):
     except asyncio.CancelledError:
         pass
 
-app = FastAPI(title="Binance Spot Trading Bot", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="Binance Spot Trading Bot", version="2.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 @app.api_route("/", methods=["HEAD"], include_in_schema=False)
 async def home_head():
@@ -727,7 +727,7 @@ async def home_head():
 
 @app.get("/")
 async def home():
-    return RedirectResponse(url="/docs", status_code=302)
+    return RedirectResponse(url="/health", status_code=302)
 
 class OrderRequest(BaseModel):
     side: str
