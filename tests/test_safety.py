@@ -424,13 +424,16 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(app, "exchange", new_callable=AsyncMock, return_value=order), \
              patch.object(app, "reconcile_order_fills", new_callable=AsyncMock, return_value=fill_result) as fills, \
              patch.object(app, "book_reconciled_order", return_value={"already_booked": False}) as book, \
+             patch.object(app, "insert_exchange_fills") as insert_fills, \
              patch.object(app, "db", return_value=DummyConnection()), \
              patch.object(app, "update_order_intent") as update:
             result = await app.recover_one_order_intent(intent)
-        fills.assert_awaited_once_with(order, "bot-recovery-test", "BUY", allow_partial=True)
+        fills.assert_awaited_once_with(order, "bot-recovery-test", "BUY", allow_partial=True, persist=False)
         update.assert_called_once()
         self.assertEqual(update.call_args.args[2], "FILLED")
         self.assertFalse(update.call_args.kwargs["commit"])
+        insert_fills.assert_called_once()
+        self.assertFalse(insert_fills.call_args.kwargs["commit"])
         book.assert_called_once()
         self.assertEqual(book.call_args.kwargs["expected_fill_ids"], [1001])
         self.assertEqual(result["status"], "FILLED")
@@ -458,7 +461,7 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(app, "db", return_value=DummyConnection()):
                     with patch.object(app, "update_order_intent") as update:
                         result = await app.recover_one_order_intent(intent)
-        fills.assert_awaited_once_with(order, "bot-partial-recovery", "BUY", allow_partial=True)
+        fills.assert_awaited_once_with(order, "bot-partial-recovery", "BUY", allow_partial=True, persist=False)
         update.assert_called_once()
         self.assertEqual(update.call_args.args[2], "PARTIALLY_FILLED")
         self.assertEqual(result["status"], "PARTIALLY_FILLED")
