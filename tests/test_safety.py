@@ -456,11 +456,18 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 return self
             def __exit__(self, *args):
                 return False
+        fill_result = {
+            "trades": [{"id": 1002}], "base_asset": "BTC", "quote_asset": "USDT",
+        }
         with patch.object(app, "exchange", new_callable=AsyncMock, return_value=order) as exchange_mock:
-            with patch.object(app, "reconcile_order_fills", new_callable=AsyncMock) as fills:
+            with patch.object(app, "reconcile_order_fills", new_callable=AsyncMock, return_value=fill_result) as fills:
                 with patch.object(app, "db", return_value=DummyConnection()):
-                    with patch.object(app, "update_order_intent") as update:
-                        result = await app.recover_one_order_intent(intent)
+                    with patch.object(app, "insert_exchange_fills") as insert_fills:
+                        with patch.object(app, "update_order_intent") as update:
+                            with patch.object(app, "log"):
+                                result = await app.recover_one_order_intent(intent)
+        insert_fills.assert_called_once()
+        self.assertFalse(insert_fills.call_args.kwargs["commit"])
         fills.assert_awaited_once_with(order, "bot-partial-recovery", "BUY", allow_partial=True, persist=False)
         update.assert_called_once()
         self.assertEqual(update.call_args.args[2], "PARTIALLY_FILLED")
