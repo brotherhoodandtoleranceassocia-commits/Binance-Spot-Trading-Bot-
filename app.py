@@ -368,7 +368,7 @@ def mark_order_uncertain(client_order_id):
         update_order_intent(con, client_order_id, "UNKNOWN", int(time.time()))
 
 
-async def reconcile_order_fills(order_result, client_order_id, side):
+async def reconcile_order_fills(order_result, client_order_id, side, allow_partial=False):
     """Fetch every Binance myTrades page for one order and persist fills once."""
     if not isinstance(order_result, dict) or not order_result.get("orderId"):
         raise HTTPException(502, "Exchange order ID is missing; reconciliation blocked")
@@ -421,7 +421,7 @@ async def reconcile_order_fills(order_result, client_order_id, side):
     expected_buyer = side == "BUY"
     if any(row.get("isBuyer") is not expected_buyer for row in trades):
         raise HTTPException(502, "Trade history contains a fill with the wrong side")
-    compare_order_summary(order_result, checked["aggregate"])
+    compare_order_summary(order_result, checked["aggregate"], allow_partial=allow_partial)
     with db() as con:
         insert_exchange_fills(con, SYMBOL, side, trades, client_order_id)
     return {"aggregate": checked["aggregate"], "trades": trades}
@@ -471,8 +471,13 @@ async def place_buy(price, reason):
     executed = Decimal(str(result.get("executedQty", "0")))
     quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
     if not order_is_fully_filled(result):
+        if executed > 0 and status in {"PARTIALLY_FILLED", "CANCELED", "EXPIRED"}:
+            try:
+                await reconcile_order_fills(result, client_id, "BUY", allow_partial=True)
+            except Exception as exc:
+                log("partial_fill_reconciliation_failed", {"side": "BUY", "error": repr(exc)})
         log("order_unresolved", {"side": "BUY", "result": result})
-        return {"error": "Buy order is not confirmed filled; reconciliation required", "exchange": result}
+        return {"error": "Buy order is not confirmed fully filled; reconciliation required", "exchange": result}
     reconciled = await reconcile_order_fills(result, client_id, "BUY")
     fee_data = await commission_breakdown(reconciled["trades"], SYMBOL, quote / executed)
     net_qty = executed - fee_data["base_fee_qty"]
@@ -535,8 +540,13 @@ async def close_position(price, reason):
     executed = Decimal(str(result.get("executedQty", "0")))
     quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
     if not order_is_fully_filled(result):
+        if executed > 0 and status in {"PARTIALLY_FILLED", "CANCELED", "EXPIRED"}:
+            try:
+                await reconcile_order_fills(result, client_id, "SELL", allow_partial=True)
+            except Exception as exc:
+                log("partial_fill_reconciliation_failed", {"side": "SELL", "error": repr(exc)})
         log("order_unresolved", {"side": "SELL", "result": result})
-        return {"error": "Sell order is not confirmed filled; position retained for reconciliation", "exchange": result}
+        return {"error": "Sell order is not confirmed fully filled; position retained for reconciliation", "exchange": result}
     exit_price = quote / executed
     entry_price = Decimal(pos["entry_price"])
     gross_pnl = (exit_price - entry_price) * executed
