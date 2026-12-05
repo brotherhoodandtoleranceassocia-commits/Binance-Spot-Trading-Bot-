@@ -174,8 +174,24 @@ async def exchange(method, path, params=None, signed=False):
     async with httpx.AsyncClient(timeout=15) as client:
         response = await client.request(method, url, params=request_params, headers=headers)
     if response.is_error:
-        log("exchange_error", response.text)
-        raise HTTPException(response.status_code, response.text[:500])
+        # Never persist or return raw exchange bodies: they may contain
+        # request details or account-related data. Keep only the HTTP status
+        # and the numeric Binance error code needed for diagnosis.
+        binance_code = None
+        try:
+            payload = response.json()
+            if isinstance(payload, dict) and isinstance(payload.get("code"), int):
+                binance_code = payload["code"]
+        except Exception:
+            pass
+        log("exchange_error", {
+            "status_code": response.status_code,
+            "binance_code": binance_code,
+        })
+        raise HTTPException(response.status_code, {
+            "error": "Binance request failed",
+            "code": binance_code,
+        })
     return response.json()
 
 def daily_loss_limit_reached(pnl, limit):
