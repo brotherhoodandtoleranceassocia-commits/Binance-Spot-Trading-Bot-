@@ -490,10 +490,10 @@ class ExchangeErrorRedactionTests(unittest.IsolatedAsyncioTestCase):
             async def request(self, *args, **kwargs):
                 return FakeResponse()
 
-        with patch.object(app.httpx, "AsyncClient", return_value=FakeClient()), \\
-             patch.object(app, "log") as log_mock:
-            with self.assertRaises(app.HTTPException) as raised:
-                await app.exchange("GET", "/api/v3/account", signed=False)
+        with patch.object(app.httpx, "AsyncClient", return_value=FakeClient()):
+            with patch.object(app, "log") as log_mock:
+                with self.assertRaises(app.HTTPException) as raised:
+                    await app.exchange("GET", "/api/v3/account", signed=False)
 
         self.assertEqual(raised.exception.status_code, 401)
         self.assertNotIn(sensitive, str(raised.exception.detail))
