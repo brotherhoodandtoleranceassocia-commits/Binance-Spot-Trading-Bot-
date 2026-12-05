@@ -15,6 +15,7 @@ from account_reconciliation import build_account_snapshot_report
 from history_audit import fetch_symbol_trade_history, HistoryAuditError
 from symbol_coverage import collect_local_symbols
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -739,6 +740,12 @@ async def lifespan(app):
         pass
 
 app = FastAPI(title="Binance Spot Trading Bot", version="2.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    """Return an empty response instead of logging a missing browser icon."""
+    return Response(status_code=204)
 
 @app.api_route("/", methods=["HEAD"], include_in_schema=False)
 async def home_head():
