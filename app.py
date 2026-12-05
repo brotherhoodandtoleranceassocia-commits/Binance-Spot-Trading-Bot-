@@ -312,8 +312,16 @@ def buy_size_is_valid(quote_amount, price, step, min_qty, min_notional):
     return quote_amount >= Decimal(str(min_notional)) and estimated_qty >= Decimal(str(min_qty))
 
 async def verify_exchange_state():
-    """Fail closed if exchange state cannot safely support a new order."""
+    """Fail closed if local or exchange state cannot safely support a new order."""
     try:
+        with db() as con:
+            unresolved = list_unresolved_order_intents(con, SYMBOL)
+        if unresolved:
+            return {
+                "ok": False,
+                "reason": "unresolved local order/accounting intents require reconciliation",
+                "unresolved_count": len(unresolved),
+            }
         info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": SYMBOL})
         market = info["symbols"][0]
         base_asset = market["baseAsset"]
