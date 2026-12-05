@@ -25,6 +25,34 @@ class DurableLedgerTests(unittest.TestCase):
         count = self.con.execute("SELECT COUNT(*) AS n FROM order_intents").fetchone()["n"]
         self.assertEqual(count, 1)
 
+    def test_transaction_safe_ledger_writes_roll_back_together(self):
+        with self.assertRaises(RuntimeError):
+            with self.con:
+                record_order_intent(
+                    self.con, "tx-order", "BTCUSDT", "BUY", "15", "quote",
+                    100, commit=False,
+                )
+                update_order_intent(
+                    self.con, "tx-order", "FILLED", 101,
+                    exchange_order_id=99, commit=False,
+                )
+                raise RuntimeError("simulate crash before transaction commit")
+        row = self.con.execute(
+            "SELECT client_order_id FROM order_intents WHERE client_order_id=?",
+            ("tx-order",),
+        ).fetchone()
+        self.assertIsNone(row)
+
+    def test_ledger_helpers_keep_default_commit_behavior(self):
+        record_order_intent(
+            self.con, "committed-order", "BTCUSDT", "BUY", "15", "quote", 100
+        )
+        row = self.con.execute(
+            "SELECT client_order_id FROM order_intents WHERE client_order_id=?",
+            ("committed-order",),
+        ).fetchone()
+        self.assertIsNotNone(row)
+
     def test_client_id_cannot_be_reused_for_different_intent(self):
         record_order_intent(self.con, "bot-1", "BTCUSDT", "BUY", "15", "quote", 100)
         with self.assertRaises(LedgerConflict):
