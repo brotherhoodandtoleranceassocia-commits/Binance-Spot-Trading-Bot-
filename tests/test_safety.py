@@ -466,3 +466,38 @@ class ApiDocumentationHardeningTests(unittest.TestCase):
         response = asyncio.run(app.home())
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers["location"], "/health")
+
+
+class ExchangeErrorRedactionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_exchange_error_body_is_not_logged_or_returned(self):
+        sensitive = "signed-request-fragment-and-private-account-detail"
+
+        class FakeResponse:
+            status_code = 401
+            is_error = True
+            text = sensitive
+
+            def json(self):
+                return {"code": -2015, "msg": sensitive}
+
+        class FakeClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def request(self, *args, **kwargs):
+                return FakeResponse()
+
+        with patch.object(app.httpx, "AsyncClient", return_value=FakeClient()), \\
+             patch.object(app, "log") as log_mock:
+            with self.assertRaises(app.HTTPException) as raised:
+                await app.exchange("GET", "/api/v3/account", signed=False)
+
+        self.assertEqual(raised.exception.status_code, 401)
+        self.assertNotIn(sensitive, str(raised.exception.detail))
+        log_mock.assert_called_once_with(
+            "exchange_error", {"status_code": 401, "binance_code": -2015}
+        )
+        self.assertNotIn(sensitive, str(log_mock.call_args))
