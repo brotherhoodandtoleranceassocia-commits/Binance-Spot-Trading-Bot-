@@ -84,3 +84,35 @@ def calculate_sell_projection(position_qty, average_cost, gross_base_sold,
         "realized_pnl": net_proceeds - cost_removed,
         "remaining_average_cost": avg if remaining > 0 else Decimal("0"),
     }
+
+
+
+def calculate_sell_ledger_projection(position_qty, average_cost, gross_base_sold,
+                                     gross_quote_proceeds, base_fee_qty,
+                                     non_base_fee_quote):
+    """Return inventory projection plus the legacy gross-PnL/fee ledger fields.
+
+    The commission_quote field includes the quote-equivalent inventory cost
+    consumed by base-asset fees, so daily PnL (gross PnL minus commission)
+    equals the true average-cost realized PnL exactly once.
+    """
+    projection = calculate_sell_projection(
+        position_qty=position_qty,
+        average_cost=average_cost,
+        gross_base_sold=gross_base_sold,
+        gross_quote_proceeds=gross_quote_proceeds,
+        base_fee_qty=base_fee_qty,
+        non_base_fee_quote=non_base_fee_quote,
+    )
+    sold = _amount(gross_base_sold, "gross sold quantity")
+    proceeds = _amount(gross_quote_proceeds, "gross quote proceeds")
+    avg = _amount(average_cost, "average cost")
+    gross_pnl = proceeds - (sold * avg)
+    commission_quote = gross_pnl - projection["realized_pnl"]
+    if commission_quote < 0:
+        raise AccountingError("sell fee adjustment cannot be negative")
+    return {
+        **projection,
+        "gross_realized_pnl": gross_pnl,
+        "commission_quote": commission_quote,
+    }
