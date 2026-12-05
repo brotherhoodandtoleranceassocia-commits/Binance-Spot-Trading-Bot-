@@ -12,6 +12,7 @@ class SymbolHistoryAuditTests(unittest.TestCase):
         result = audit_symbol_trade_pages(
             [
                 {"from_id": 10, "trades": [trade(10), trade(13)]},
+                {"from_id": 14, "trades": []},
             ],
             symbol="BTCUSDT", requested_from_id=10, page_limit=2,
         )
