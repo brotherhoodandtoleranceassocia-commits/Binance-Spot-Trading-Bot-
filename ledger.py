@@ -150,3 +150,27 @@ def insert_exchange_fills(con, symbol, side, rows, client_order_id=None):
                 raise LedgerConflict("exchange trade id already exists with different fill data")
     con.commit()
     return inserted
+
+
+
+def mark_interrupted_submissions_unknown(con, now):
+    """After process restart, never assume an interrupted submission was rejected."""
+    cursor = con.execute(
+        "UPDATE order_intents SET status='UNKNOWN', updated_at=? WHERE status='SUBMITTING'",
+        (int(now),)
+    )
+    con.commit()
+    return max(0, int(getattr(cursor, "rowcount", 0)))
+
+
+def list_unresolved_order_intents(con, symbol=None):
+    sql = ("SELECT client_order_id,symbol,side,requested_amount,amount_kind,status,"
+           "exchange_order_id,created_at,updated_at FROM order_intents "
+           "WHERE status IN ('SUBMITTING','UNKNOWN','NEW','PARTIALLY_FILLED')")
+    params = ()
+    if symbol is not None:
+        sql += " AND symbol=?"
+        params = (str(symbol),)
+    sql += " ORDER BY created_at ASC"
+    rows = con.execute(sql, params).fetchall()
+    return [dict(row) for row in rows]
