@@ -130,6 +130,45 @@ class AtomicBookingTests(unittest.TestCase):
             )
         self.assertIsNone(self.con.execute("SELECT * FROM position").fetchone())
 
+    def test_legacy_buy_already_reflected_in_position_is_not_replayed(self):
+        fills = [{
+            "id": 61, "orderId": 1001, "price": "100", "qty": "1",
+            "quoteQty": "100", "commission": "0", "commissionAsset": "", "time": 10,
+        }]
+        self.add_intent_and_fills("BUY", "legacy-buy-1001", 1001, fills)
+        self.con.execute(
+            "INSERT INTO position VALUES(?,?,?,?,?)",
+            ("BTCUSDT", "1", "100", 10, "1001"),
+        )
+        with self.assertRaises(ValueError):
+            self.book("BUY", "legacy-buy-1001", 1001, fills)
+        pos = self.con.execute("SELECT qty FROM position WHERE symbol='BTCUSDT'").fetchone()
+        self.assertEqual(pos["qty"], "1")
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM trades").fetchone()[0], 0)
+
+    def test_legacy_sell_trade_is_not_replayed(self):
+        fills = [{
+            "id": 71, "orderId": 1101, "price": "120", "qty": "0.4",
+            "quoteQty": "48", "commission": "0", "commissionAsset": "", "time": 10,
+        }]
+        self.add_intent_and_fills("SELL", "legacy-sell-1101", 1101, fills)
+        self.con.execute(
+            "INSERT INTO position VALUES(?,?,?,?,?)",
+            ("BTCUSDT", "0.6", "100", 1, "prior-buy"),
+        )
+        self.con.execute(
+            "INSERT INTO trades(ts,symbol,side,qty,price,realized_pnl,reason,order_id,commission_quote) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (11, "BTCUSDT", "SELL", "0.4", "120", "8", "legacy", "1101", "0"),
+        )
+        with self.assertRaises(ValueError):
+            self.book("SELL", "legacy-sell-1101", 1101, fills)
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM trades").fetchone()[0], 1)
+        self.assertEqual(
+            self.con.execute("SELECT qty FROM position WHERE symbol='BTCUSDT'").fetchone()["qty"],
+            "0.6",
+        )
+
     def test_unvalued_third_asset_fee_fails_closed(self):
         fills = [{
             "id": 51, "orderId": 901, "price": "100", "qty": "1",
