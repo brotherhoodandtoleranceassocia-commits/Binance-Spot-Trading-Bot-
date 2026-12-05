@@ -182,6 +182,15 @@ class ExchangeReconciliationTests(unittest.IsolatedAsyncioTestCase):
             result = await app.verify_exchange_state()
         self.assertFalse(result["ok"])
 
+    async def test_exchange_verification_logs_exception_type_not_signed_url(self):
+        sensitive_error = "request failed: https://testnet.binance.vision/api/v3/account?signature=private-value"
+        with patch.object(app, "exchange", side_effect=RuntimeError(sensitive_error)), \
+             patch.object(app, "log") as log_mock:
+            result = await app.verify_exchange_state()
+        self.assertFalse(result["ok"])
+        log_mock.assert_called_once_with("exchange_reconciliation_failed", "RuntimeError")
+        self.assertNotIn("private-value", str(log_mock.call_args))
+
 
 class AccountSnapshotEndpointTests(unittest.IsolatedAsyncioTestCase):
     async def test_account_snapshot_endpoint_is_read_only_and_never_claims_complete(self):
