@@ -443,14 +443,18 @@ async def recover_one_order_intent(intent):
         if verified["requires_fill_reconciliation"]:
             await reconcile_order_fills(order, client_id, side, allow_partial=True)
             fills_reconciled = True
-        # Matching current fills does not close an order that can still execute.
-        terminal_with_fills = verified["status"] in {"FILLED", "CANCELED", "EXPIRED"}
-        resolved = bool(
-            verified["resolved"] or (terminal_with_fills and fills_reconciled)
+        # Exchange fill matching is not local position/PnL booking. Keep any
+        # order with fills unresolved until an idempotent accounting projection
+        # has been implemented and verified. Never hide it as terminal here.
+        has_fills = verified["requires_fill_reconciliation"]
+        ledger_status = (
+            "UNKNOWN" if has_fills and verified["status"] in {"FILLED", "CANCELED", "EXPIRED"}
+            else verified["status"]
         )
+        resolved = bool(verified["resolved"] and not has_fills)
         with db() as con:
             update_order_intent(
-                con, client_id, verified["status"], int(time.time()),
+                con, client_id, ledger_status, int(time.time()),
                 exchange_order_id=verified["order_id"], response=order
             )
         return {
@@ -458,6 +462,7 @@ async def recover_one_order_intent(intent):
             "status": verified["status"],
             "resolved": resolved,
             "fills_reconciled": fills_reconciled,
+            "local_accounting_reconciled": False if has_fills else None,
         }
     except Exception as exc:
         # -2013, timeouts, and incomplete fill history never prove non-execution.
