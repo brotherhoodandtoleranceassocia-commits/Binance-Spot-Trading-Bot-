@@ -15,7 +15,7 @@ from account_reconciliation import build_account_snapshot_report
 from history_audit import fetch_symbol_trade_history, HistoryAuditError
 from symbol_coverage import collect_local_symbols
 from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import Response, HTMLResponse
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -749,11 +749,52 @@ async def favicon():
 
 @app.api_route("/", methods=["HEAD"], include_in_schema=False)
 async def home_head():
-    return RedirectResponse(url="/health", status_code=302)
+    return RedirectResponse(url="/dashboard", status_code=302)
 
 @app.get("/")
 async def home():
-    return RedirectResponse(url="/health", status_code=302)
+    return RedirectResponse(url="/dashboard", status_code=302)
+
+@app.get("/dashboard", response_class=HTMLResponse, include_in_schema=False)
+async def dashboard():
+    """Read-only operator dashboard. Admin token is kept in page memory only."""
+    return HTMLResponse("""<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Binance Spot Bot</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121d30;--line:#26364f;--muted:#9fb0c8;--text:#edf4ff;--accent:#39c6a5;--warn:#f5bd55}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,Arial}
+main{max-width:1000px;margin:auto;padding:22px}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:24px;margin:0}small,.muted{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:18px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}
+.value{font-size:25px;font-weight:700;margin-top:8px;overflow-wrap:anywhere}
+input,button{font:inherit;border-radius:9px;padding:11px;border:1px solid var(--line);background:#0b1526;color:var(--text)}
+button{background:#176b60;border:0;cursor:pointer;font-weight:700}button:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}input{flex:1;min-width:180px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#d5e2f5;font-size:13px;margin:10px 0 0}
+.status{color:var(--warn);font-weight:700}.safe{color:var(--accent)}
+</style></head>
+<body><main>
+<header><div><h1>Binance Spot Bot</h1><small>لوحة مراقبة للقراءة فقط — لا تنفّذ أوامر تداول</small></div><span class="status" id="connection">جارٍ الاتصال…</span></header>
+<section class="grid">
+<div class="card"><div class="muted">السعر الحالي</div><div class="value" id="price">—</div><small id="symbol">—</small></div>
+<div class="card"><div class="muted">إشارة الاستراتيجية</div><div class="value" id="signal">—</div><small>EMA 9 / EMA 21</small></div>
+<div class="card"><div class="muted">EMA 9</div><div class="value" id="ema9">—</div></div>
+<div class="card"><div class="muted">EMA 21</div><div class="value" id="ema21">—</div></div>
+</section>
+<div class="card"><b>فحص إعدادات المشغّل</b><p class="muted">أدخل رمز الإدارة لفحص الحالة والجاهزية وقاعدة البيانات. لا يتم حفظ الرمز في المتصفح.</p>
+<div class="row"><input id="token" type="password" autocomplete="off" placeholder="رمز الإدارة (X-Admin-Token)"><button id="check">فحص آمن</button></div>
+<pre id="report">لم يتم إجراء فحص إداري بعد.</pre></div>
+<div class="card" style="margin-top:12px"><b>تنبيه أمان</b><p class="muted">هذه النسخة لا تفعّل التداول الحقيقي. لن تظهر الجاهزية مكتملة ما دامت مطابقة سجل الأوامر والأرصدة غير مكتملة.</p></div>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+async function market(){try{const r=await fetch('/market',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const d=await r.json();el('price').textContent=Number(d.price).toLocaleString(undefined,{maximumFractionDigits:8});el('symbol').textContent=d.symbol;el('signal').textContent=d.signal;el('ema9').textContent=Number(d.ema9).toPrecision(8);el('ema21').textContent=Number(d.ema21).toPrecision(8);el('connection').textContent='بيانات السوق متصلة';el('connection').className='safe'}catch(e){el('connection').textContent='تعذر جلب بيانات السوق: '+e.message}}
+el('check').addEventListener('click',async()=>{const token=el('token').value.trim();if(!token){el('report').textContent='أدخل رمز الإدارة أولاً.';return}el('check').disabled=true;el('report').textContent='جارٍ الفحص…';try{const names=['status','readiness','health/database'];const results={};for(const n of names){const r=await fetch('/'+n,{headers:{'X-Admin-Token':token},cache:'no-store'});results[n]={http_status:r.status,data:await r.json()}}el('report').textContent=JSON.stringify(results,null,2)}catch(e){el('report').textContent='فشل الفحص: '+e.message}finally{el('check').disabled=false}});
+market();setInterval(market,30000);
+</script></body></html>""")
 
 class OrderRequest(BaseModel):
     side: str
