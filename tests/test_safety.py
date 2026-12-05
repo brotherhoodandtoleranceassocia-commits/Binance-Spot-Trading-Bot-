@@ -61,35 +61,20 @@ class SafetyTests(unittest.TestCase):
 
 
 class CommissionConversionTests(unittest.IsolatedAsyncioTestCase):
-    async def test_market_metadata_resolves_non_usdt_quote_asset(self):
+    async def test_third_asset_commission_without_fill_time_valuation_fails_closed(self):
         async def fake_exchange(method, path, params=None, signed=False):
             if path == "/api/v3/exchangeInfo":
                 return {"symbols": [{"baseAsset": "ETH", "quoteAsset": "BTC"}]}
-            if params["symbol"] == "BNBBTC":
-                return {"price": "0.01"}
-            raise AssertionError("unexpected ticker request: " + str(params))
+            raise AssertionError("current ticker prices must never value historical fees")
 
-        with patch.object(app, "exchange", side_effect=fake_exchange):
-            result = await app.commissions_in_quote(
-                [{"commission": "2", "commissionAsset": "BNB"}], "ETHBTC", "0.05"
-            )
-        self.assertEqual(result, Decimal("0.02"))
-
-    async def test_reverse_pair_is_used_when_direct_pair_is_unavailable(self):
-        async def fake_exchange(method, path, params=None, signed=False):
-            if path == "/api/v3/exchangeInfo":
-                return {"symbols": [{"baseAsset": "ETH", "quoteAsset": "BTC"}]}
-            if params["symbol"] == "BNBBTC":
-                raise RuntimeError("direct pair unavailable")
-            if params["symbol"] == "BTCBNB":
-                return {"price": "100"}
-            raise AssertionError("unexpected ticker request: " + str(params))
-
-        with patch.object(app, "exchange", side_effect=fake_exchange):
-            result = await app.commissions_in_quote(
-                [{"commission": "2", "commissionAsset": "BNB"}], "ETHBTC", "0.05"
-            )
-        self.assertEqual(result, Decimal("0.02"))
+        with patch.object(app, "exchange", side_effect=fake_exchange) as exchange_mock:
+            with self.assertRaises(app.HTTPException) as raised:
+                await app.commissions_in_quote(
+                    [{"commission": "2", "commissionAsset": "BNB"}], "ETHBTC", "0.05"
+                )
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertIn("fill-time valuation", raised.exception.detail)
+        self.assertEqual(exchange_mock.await_count, 1)
 
     async def test_base_asset_buy_fee_is_separated_from_quote_cost(self):
         async def fake_exchange(method, path, params=None, signed=False):
