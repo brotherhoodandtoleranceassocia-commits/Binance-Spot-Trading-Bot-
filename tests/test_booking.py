@@ -69,6 +69,13 @@ class AtomicBookingTests(unittest.TestCase):
         self.assertEqual(Decimal(pos["entry_price"]), expected_avg)
         replay = self.book("BUY", "buy-501", 501, fills)
         self.assertTrue(replay["already_booked"])
+        with self.assertRaises(ValueError):
+            book_reconciled_order(
+                self.con, client_order_id="buy-501", symbol="BTCUSDT",
+                order_id=501, side="BUY", expected_fill_ids=[11, 99],
+                expected_executed_qty="1", expected_quote_qty="100",
+                base_asset="BTC", quote_asset="USDT", booked_at=13,
+            )
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM trades").fetchone()[0], 1)
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM accounting_bookings").fetchone()[0], 1)
         self.assertEqual(list_unresolved_order_intents(self.con), [])
