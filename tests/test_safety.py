@@ -278,7 +278,7 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
         }
         async def missing_order(*args, **kwargs):
             raise app.HTTPException(400, '{"code":-2013,"msg":"Order does not exist."}')
-        with patch.object(app, "exchange", side_effect=missing_order), \\
+        with patch.object(app, "exchange", side_effect=missing_order), \
              patch.object(app, "log"):
             result = await app.recover_one_order_intent(intent)
         self.assertFalse(result["resolved"])
@@ -299,9 +299,9 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 return self
             def __exit__(self, *args):
                 return False
-        with patch.object(app, "exchange", new_callable=AsyncMock, return_value=order), \\
-             patch.object(app, "reconcile_order_fills", new_callable=AsyncMock) as fills, \\
-             patch.object(app, "db", return_value=DummyConnection()), \\
+        with patch.object(app, "exchange", new_callable=AsyncMock, return_value=order), \
+             patch.object(app, "reconcile_order_fills", new_callable=AsyncMock) as fills, \
+             patch.object(app, "db", return_value=DummyConnection()), \
              patch.object(app, "update_order_intent") as update:
             result = await app.recover_one_order_intent(intent)
         fills.assert_awaited_once_with(order, "bot-recovery-test", "BUY", allow_partial=True)
