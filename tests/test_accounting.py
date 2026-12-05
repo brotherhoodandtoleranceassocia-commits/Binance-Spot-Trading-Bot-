@@ -61,6 +61,14 @@ class AverageCostAccountingTests(unittest.TestCase):
                 base_fee_qty="0", non_base_fee_quote="NaN",
             )
 
+    def test_existing_inventory_requires_a_positive_cost_basis(self):
+        with self.assertRaises(AccountingError):
+            calculate_buy_projection(
+                gross_base_qty="1", gross_quote_cost="100",
+                base_fee_qty="0", non_base_fee_quote="0",
+                existing_qty="0.5", existing_avg_cost="0",
+            )
+
     def test_base_fee_cannot_consume_entire_buy(self):
         with self.assertRaises(AccountingError):
             calculate_buy_projection(
