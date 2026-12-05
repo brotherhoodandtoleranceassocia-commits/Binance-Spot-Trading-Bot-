@@ -53,3 +53,5 @@ jobs:
                       raise SystemExit("BTCUSDT missing from exchangeInfo")
               print(f"PASS {path.split('?')[0]}: read-only Testnet response validated")
           PY
+
+# Read-only public endpoints only; no credentials and no order routes.
