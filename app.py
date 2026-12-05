@@ -466,6 +466,9 @@ async def place_buy(price, reason):
             mark_order_uncertain(client_id)
             log("order_uncertain", {"client_order_id": client_id, "side": "BUY"})
             return {"error": "Buy result uncertain; manual reconciliation required", "client_order_id": client_id}
+    except Exception:
+        mark_order_uncertain(client_id)
+        raise
     persist_order_response(client_id, result)
     status = result.get("status")
     executed = Decimal(str(result.get("executedQty", "0")))
@@ -535,6 +538,9 @@ async def close_position(price, reason):
             mark_order_uncertain(client_id)
             log("order_uncertain", {"client_order_id": client_id, "side": "SELL"})
             return {"error": "Sell result uncertain; position retained for reconciliation", "client_order_id": client_id}
+    except Exception:
+        mark_order_uncertain(client_id)
+        raise
     persist_order_response(client_id, result)
     status = result.get("status")
     executed = Decimal(str(result.get("executedQty", "0")))
