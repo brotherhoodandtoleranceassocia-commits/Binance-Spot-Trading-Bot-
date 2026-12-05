@@ -858,7 +858,7 @@ async def symbol_history_reconciliation(symbol: str, x_admin_token: str = Header
     """Read-only Binance myTrades pagination audit for one explicitly named symbol."""
     require_admin(x_admin_token)
     market = str(symbol or "").upper()
-    if not 5 <= len(market) <= 20 or not market.isalnum():
+    if not 5 <= len(market) <= 20 or not market.isascii() or not market.isalnum():
         raise HTTPException(400, "Invalid trading symbol")
     if not API_KEY or not API_SECRET:
         raise HTTPException(503, "Read-only Binance API credentials are not configured")
@@ -872,7 +872,7 @@ async def symbol_history_reconciliation(symbol: str, x_admin_token: str = Header
 
     try:
         report = await fetch_symbol_trade_history(
-            fetch_page, symbol=market, from_id=0, page_limit=1000, max_pages=1000
+            fetch_page, symbol=market, from_id=0, page_limit=1000, max_pages=100
         )
         report["requested_endpoint"] = "GET /api/v3/myTrades"
         report["symbol_query_only"] = True
