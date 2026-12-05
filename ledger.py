@@ -19,11 +19,22 @@ def initialize_ledger(con):
         requested_amount TEXT NOT NULL,
         amount_kind TEXT NOT NULL,
         status TEXT NOT NULL,
+        accounting_status TEXT NOT NULL DEFAULT 'PENDING',
         exchange_order_id TEXT,
         response_json TEXT,
         created_at BIGINT NOT NULL,
         updated_at BIGINT NOT NULL
     )""")
+    # Existing deployments need a safe additive migration.
+    if hasattr(con, "connection"):
+        con.execute("ALTER TABLE order_intents ADD COLUMN IF NOT EXISTS accounting_status TEXT NOT NULL DEFAULT 'PENDING'")
+    else:
+        try:
+            con.execute("ALTER TABLE order_intents ADD COLUMN accounting_status TEXT NOT NULL DEFAULT 'PENDING'")
+        except Exception as exc:
+            if "duplicate column" not in str(exc).lower():
+                raise
+
     con.execute("""CREATE TABLE IF NOT EXISTS exchange_fills (
         symbol TEXT NOT NULL,
         trade_id TEXT NOT NULL,
@@ -99,6 +110,18 @@ def update_order_intent(con, client_order_id, status, now,
     con.commit()
 
 
+def mark_order_accounting_reconciled(con, client_order_id, now):
+    """Mark only the local accounting projection complete; never changes exchange status."""
+    cursor = con.execute(
+        "UPDATE order_intents SET accounting_status='RECONCILED', updated_at=? "
+        "WHERE client_order_id=?",
+        (int(now), str(client_order_id))
+    )
+    if getattr(cursor, "rowcount", 0) != 1:
+        raise LedgerConflict("order intent does not exist")
+    con.commit()
+
+
 def insert_exchange_fills(con, symbol, side, rows, client_order_id=None):
     if side not in ("BUY", "SELL") or not isinstance(rows, list) or not rows:
         raise ValueError("side and non-empty fill rows are required")
@@ -165,8 +188,9 @@ def mark_interrupted_submissions_unknown(con, now):
 
 def list_unresolved_order_intents(con, symbol=None):
     sql = ("SELECT client_order_id,symbol,side,requested_amount,amount_kind,status,"
-           "exchange_order_id,created_at,updated_at FROM order_intents "
-           "WHERE status IN ('SUBMITTING','UNKNOWN','NEW','PARTIALLY_FILLED')")
+           "accounting_status,exchange_order_id,created_at,updated_at FROM order_intents "
+           "WHERE status IN ('SUBMITTING','UNKNOWN','NEW','PARTIALLY_FILLED') "
+           "OR accounting_status='PENDING'")
     params = ()
     if symbol is not None:
         sql += " AND symbol=?"
