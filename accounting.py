@@ -75,6 +75,8 @@ def calculate_sell_projection(position_qty, average_cost, gross_base_sold,
         raise AccountingError("sell fill and base fee exceed tracked inventory")
     cost_removed = consumed * avg
     net_proceeds = proceeds - other_fees
+    if net_proceeds < 0:
+        raise AccountingError("non-base sell fees exceed gross quote proceeds")
     remaining = held - consumed
     return {
         "remaining_qty": remaining,
