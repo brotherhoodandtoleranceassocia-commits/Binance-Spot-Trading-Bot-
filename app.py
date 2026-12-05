@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 from ledger import initialize_ledger, record_order_intent, update_order_intent, insert_exchange_fills, mark_interrupted_submissions_unknown, list_unresolved_order_intents, mark_order_accounting_reconciled
 from reconciliation import validate_paginated_order_trades, compare_order_summary, validate_recovered_order
-from accounting import calculate_sell_projection
+from accounting import calculate_sell_ledger_projection
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
@@ -615,7 +615,7 @@ async def close_position(price, reason):
     # execution price. Only quote/third-asset fees reduce quote proceeds.
     quote_and_other_fees = fee_data["total_quote"] - fee_data["base_fee_value"]
     try:
-        projection = calculate_sell_projection(
+        projection = calculate_sell_ledger_projection(
             position_qty=pos["qty"],
             average_cost=pos["entry_price"],
             gross_base_sold=executed,
@@ -632,8 +632,8 @@ async def close_position(price, reason):
         return {"error": "Sell fill could not be safely projected onto tracked inventory; reconciliation required"}
     # Keep the existing ledger convention: gross PnL is stored separately
     # from commissions, so daily_realized_pnl subtracts commission exactly once.
-    gross_pnl = quote - (executed * entry_price)
-    commission_quote = gross_pnl - projection["realized_pnl"]
+    gross_pnl = projection["gross_realized_pnl"]
+    commission_quote = projection["commission_quote"]
     pnl = projection["realized_pnl"]
     remaining = projection["remaining_qty"]
     with db() as con:
