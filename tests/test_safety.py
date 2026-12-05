@@ -187,19 +187,24 @@ class ExchangeReconciliationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ExecutionGateTests(unittest.IsolatedAsyncioTestCase):
-    async def test_buy_is_blocked_until_full_exchange_reconciliation(self):
+    async def test_buy_is_blocked_before_any_exchange_request(self):
         with patch.object(app, "FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED", False), \
-             patch.object(app, "TRADING_KILL_SWITCH", False):
+             patch.object(app, "TRADING_KILL_SWITCH", False), \
+             patch.object(app, "exchange", new_callable=AsyncMock) as exchange_mock:
             result = await app.place_buy(Decimal("60000"), "test")
         self.assertIn("blocked", result)
         self.assertIn("full exchange reconciliation", result["blocked"])
+        exchange_mock.assert_not_awaited()
 
-    async def test_sell_is_blocked_until_full_exchange_reconciliation(self):
+    async def test_sell_is_blocked_before_any_exchange_request(self):
         with patch.object(app, "FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED", False), \
-             patch.object(app, "TRADING_KILL_SWITCH", False):
+             patch.object(app, "TRADING_KILL_SWITCH", False), \
+             patch.object(app, "get_position", return_value={"qty": "0.01", "entry_price": "60000"}), \
+             patch.object(app, "exchange", new_callable=AsyncMock) as exchange_mock:
             result = await app.close_position(Decimal("60000"), "test")
         self.assertIn("blocked", result)
         self.assertIn("full exchange reconciliation", result["blocked"])
+        exchange_mock.assert_not_awaited()
     async def test_manual_orders_are_disabled_pending_fill_reconciliation(self):
         request = app.OrderRequest(side="BUY", quote_order_qty=Decimal("10"))
         with patch.object(app, "require_admin", return_value=None):
