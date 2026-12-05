@@ -739,7 +739,8 @@ async def health():
     return {"ok": True, "service": "binance-spot-bot", "version": "2.0.0"}
 
 @app.get("/health/database")
-async def database_health():
+async def database_health(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
     # Isolated write/read/delete probe; never touches trades or positions.
     check_id = str(uuid.uuid4())
     try:
@@ -793,7 +794,8 @@ def readiness_report(database_probe_ok=False):
 
 
 @app.get("/status")
-async def status():
+async def status(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
     return {
         "mode": MODE, "symbol": SYMBOL, "auto_trade": AUTO_TRADE,
         "trading_kill_switch": TRADING_KILL_SWITCH,
@@ -807,7 +809,8 @@ async def status():
     }
 
 @app.get("/readiness")
-async def readiness():
+async def readiness(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
     probe_ok = False
     try:
         with db() as con:
@@ -839,12 +842,14 @@ async def market():
     return await market_snapshot()
 
 @app.get("/strategy/preview")
-async def strategy_preview():
+async def strategy_preview(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
     snap = await market_snapshot()
     return {**snap, "position": get_position(), "daily_realized_pnl_estimate": str(daily_realized_pnl())}
 
 @app.get("/risk")
-async def risk():
+async def risk(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
     pnl = daily_realized_pnl()
     return {
         "daily_loss_limit_quote": str(MAX_DAILY_LOSS),
