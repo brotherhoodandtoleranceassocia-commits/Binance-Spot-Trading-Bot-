@@ -47,18 +47,10 @@ def book_reconciled_order(
         raise ValueError("unsupported booking side")
 
     prior = con.execute(
-        "SELECT symbol,order_id,side,result_json FROM accounting_bookings "
+        "SELECT symbol,order_id,side,fill_count,result_json FROM accounting_bookings "
         "WHERE client_order_id=?",
         (client_order_id,),
     ).fetchone()
-    if prior is not None:
-        if (prior["symbol"], str(prior["order_id"]), prior["side"]) != (
-            symbol, order_id, side
-        ):
-            raise LedgerConflict("booking key already belongs to different order data")
-        result = json.loads(prior["result_json"])
-        result["already_booked"] = True
-        return result
 
     ids = {str(int(item)) for item in expected_fill_ids}
     if not ids:
@@ -95,6 +87,17 @@ def book_reconciled_order(
             quote_fees += fee
         else:
             raise AccountingError("third-asset commission requires trusted fill-time valuation")
+
+    if prior is not None:
+        if (prior["symbol"], str(prior["order_id"]), prior["side"]) != (
+            symbol, order_id, side
+        ):
+            raise LedgerConflict("booking key already belongs to different order data")
+        if int(prior["fill_count"]) != len(rows):
+            raise LedgerConflict("previous booking fill count differs from durable fill evidence")
+        result = json.loads(prior["result_json"])
+        result["already_booked"] = True
+        return result
 
     existing = con.execute(
         "SELECT qty,entry_price,opened_at,entry_order_id FROM position WHERE symbol=?",
