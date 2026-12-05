@@ -40,6 +40,7 @@ Strategy and risk settings:
 - `GET /risk`: daily realized PnL estimate and risk status.
 - `GET /account`: protected account balances; send `X-Admin-Token`.
 - `GET /reconciliation/account`: protected, read-only Spot account snapshot comparing all returned balances and open orders with locally tracked positions. It reports discrepancies and unclassified assets, but explicitly does **not** prove complete all-symbol historical trade, deposit, withdrawal, transfer, or dust reconciliation.
+- `GET /reconciliation/history/{symbol}`: protected, read-only paginated `GET /api/v3/myTrades` audit for one explicitly named symbol, starting at `fromId=0`, with a 100-page request cap. It validates cursor progression, symbol identity, duplicate IDs, and pagination exhaustion. It does **not** prove lifetime history retention or account-wide coverage, and never writes fills or changes positions.
 - `GET /orders/unresolved` and `POST /orders/reconcile`: protected local-intent recovery diagnostics. Recovery only performs read-only Binance requests and local transactional accounting; it never resubmits or cancels an exchange order.
 - `GET /events`, `GET /trades`: protected event and trade history.
 - `POST /orders/market`: intentionally disabled with HTTP 423 until full manual-order fill accounting is implemented.
