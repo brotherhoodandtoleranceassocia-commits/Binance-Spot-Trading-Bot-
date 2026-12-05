@@ -390,7 +390,7 @@ def mark_order_uncertain(client_order_id):
         update_order_intent(con, client_order_id, "UNKNOWN", int(time.time()))
 
 
-async def reconcile_order_fills(order_result, client_order_id, side, allow_partial=False):
+async def reconcile_order_fills(order_result, client_order_id, side, allow_partial=False, *, persist=True):
     """Fetch every Binance myTrades page for one order and persist fills once."""
     if not isinstance(order_result, dict) or not order_result.get("orderId"):
         raise HTTPException(502, "Exchange order ID is missing; reconciliation blocked")
@@ -444,8 +444,9 @@ async def reconcile_order_fills(order_result, client_order_id, side, allow_parti
     if any(row.get("isBuyer") is not expected_buyer for row in trades):
         raise HTTPException(502, "Trade history contains a fill with the wrong side")
     compare_order_summary(order_result, checked["aggregate"], allow_partial=allow_partial)
-    with db() as con:
-        insert_exchange_fills(con, SYMBOL, side, trades, client_order_id)
+    if persist:
+        with db() as con:
+            insert_exchange_fills(con, SYMBOL, side, trades, client_order_id)
     return {
         "aggregate": checked["aggregate"], "trades": trades,
         "base_asset": base_asset, "quote_asset": quote_asset,
@@ -467,7 +468,7 @@ async def recover_one_order_intent(intent):
         fill_result = None
         if verified["requires_fill_reconciliation"]:
             fill_result = await reconcile_order_fills(
-                order, client_id, side, allow_partial=True
+                order, client_id, side, allow_partial=True, persist=False
             )
 
         terminal_status = verified["status"] in {"FILLED", "CANCELED", "EXPIRED"}
@@ -478,6 +479,13 @@ async def recover_one_order_intent(intent):
                 exchange_order_id=verified["order_id"], response=order,
                 commit=False,
             )
+            if fill_result is not None:
+                # Persist the validated fill set in the same DB transaction as
+                # the recovered order status and (when terminal) its accounting.
+                insert_exchange_fills(
+                    con, symbol, side, fill_result["trades"], client_id,
+                    commit=False,
+                )
             if fill_result is not None and terminal_status:
                 booked = book_reconciled_order(
                     con,
