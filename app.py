@@ -448,7 +448,7 @@ async def recover_one_order_intent(intent):
         # has been implemented and verified. Never hide it as terminal here.
         has_fills = verified["requires_fill_reconciliation"]
         ledger_status = (
-            "UNKNOWN" if has_fills and verified["status"] in {"FILLED", "CANCELED", "EXPIRED"}
+            "UNKNOWN" if has_fills and verified["status"] in {"FILLED", "CANCELED", "REJECTED", "EXPIRED"}
             else verified["status"]
         )
         resolved = bool(verified["resolved"] and not has_fills)
