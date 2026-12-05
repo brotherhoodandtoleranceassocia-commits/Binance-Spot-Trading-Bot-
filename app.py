@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 import httpx
 import psycopg
 from psycopg.rows import dict_row
+from ledger import initialize_ledger
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
@@ -90,6 +91,7 @@ def db():
             key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
         con.execute("""CREATE TABLE IF NOT EXISTS db_health_checks (
             check_id TEXT PRIMARY KEY, checked_at BIGINT NOT NULL)""")
+        initialize_ledger(con)
         con.commit()
         return con
 
@@ -114,6 +116,7 @@ def db():
         key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
     con.execute("""CREATE TABLE IF NOT EXISTS db_health_checks (
         check_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL)""")
+    initialize_ledger(con)
     con.commit()
     return con
 
