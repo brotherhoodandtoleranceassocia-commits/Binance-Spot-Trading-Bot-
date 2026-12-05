@@ -1,6 +1,8 @@
 import unittest
 
-from history_audit import HistoryAuditError, audit_symbol_trade_pages
+from history_audit import (
+    HistoryAuditError, audit_symbol_trade_pages, fetch_symbol_trade_history,
+)
 
 
 def trade(trade_id, symbol="BTCUSDT"):
@@ -99,3 +101,63 @@ class SymbolHistoryAuditTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadOnlyHistoryFetcherTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fetches_multiple_pages_using_inclusive_next_cursor(self):
+        calls = []
+        async def fetch(symbol, from_id, limit):
+            calls.append((symbol, from_id, limit))
+            if from_id == 0:
+                return [trade(10), trade(13)]
+            return [trade(20)]
+
+        result = await fetch_symbol_trade_history(
+            fetch, symbol="btcusdt", from_id=0, page_limit=2,
+        )
+        self.assertEqual(calls, [("BTCUSDT", 0, 2), ("BTCUSDT", 14, 2)])
+        self.assertTrue(result["pagination_exhausted"])
+        self.assertFalse(result["lifetime_coverage_proven"])
+        self.assertFalse(result["account_history_complete"])
+        self.assertFalse(result["writes_performed"])
+
+    async def test_exact_full_page_fetches_terminal_empty_page(self):
+        calls = []
+        async def fetch(symbol, from_id, limit):
+            calls.append(from_id)
+            return [trade(4), trade(9)] if from_id == 0 else []
+
+        result = await fetch_symbol_trade_history(
+            fetch, symbol="BTCUSDT", page_limit=2,
+        )
+        self.assertEqual(calls, [0, 10])
+        self.assertTrue(result["pagination_exhausted"])
+
+    async def test_stops_on_short_page(self):
+        calls = []
+        async def fetch(symbol, from_id, limit):
+            calls.append(from_id)
+            return [trade(2)]
+
+        result = await fetch_symbol_trade_history(fetch, symbol="BTCUSDT")
+        self.assertEqual(calls, [0])
+        self.assertEqual(result["trade_count"], 1)
+
+    async def test_rejects_bad_response_and_page_limit_exhaustion(self):
+        async def malformed(symbol, from_id, limit):
+            return {"error": "bad"}
+        with self.assertRaises(HistoryAuditError):
+            await fetch_symbol_trade_history(malformed, symbol="BTCUSDT")
+
+        async def always_full(symbol, from_id, limit):
+            return [trade(from_id), trade(from_id + 1)]
+        with self.assertRaises(HistoryAuditError):
+            await fetch_symbol_trade_history(
+                always_full, symbol="BTCUSDT", page_limit=2, max_pages=1,
+            )
+
+    async def test_never_accepts_wrong_symbol(self):
+        async def wrong_symbol(symbol, from_id, limit):
+            return [trade(1, "ETHUSDT")]
+        with self.assertRaises(HistoryAuditError):
+            await fetch_symbol_trade_history(wrong_symbol, symbol="BTCUSDT")
