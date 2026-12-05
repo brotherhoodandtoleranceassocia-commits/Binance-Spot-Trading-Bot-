@@ -580,6 +580,7 @@ class StartupOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(app, "db", return_value=Connection()), \
              patch.object(app, "mark_interrupted_submissions_unknown", return_value=0), \
+             patch.object(app, "log"), \\
              patch.object(app, "list_unresolved_order_intents", side_effect=unresolved_snapshot), \
              patch.object(app, "API_KEY", "test-key"), \
              patch.object(app, "API_SECRET", "test-secret"), \
@@ -610,6 +611,7 @@ class StartupOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(app, "db", return_value=Connection()), \
              patch.object(app, "mark_interrupted_submissions_unknown", return_value=0), \
+             patch.object(app, "log"), \\
              patch.object(app, "list_unresolved_order_intents", side_effect=unresolved_snapshot), \
              patch.object(app, "API_KEY", ""), \
              patch.object(app, "API_SECRET", ""), \
