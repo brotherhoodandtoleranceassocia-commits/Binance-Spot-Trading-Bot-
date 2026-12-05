@@ -183,6 +183,47 @@ class ExchangeReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["ok"])
 
 
+class AccountSnapshotEndpointTests(unittest.IsolatedAsyncioTestCase):
+    async def test_account_snapshot_endpoint_is_read_only_and_never_claims_complete(self):
+        class Cursor:
+            def fetchall(self):
+                return []
+
+        class Connection:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def execute(self, *args):
+                return Cursor()
+
+        async def fake_exchange(method, path, params=None, signed=False):
+            self.assertEqual(method, "GET")
+            self.assertTrue(signed or path == "/api/v3/exchangeInfo")
+            if path == "/api/v3/exchangeInfo":
+                return {"symbols": [{
+                    "symbol": "BTCUSDT", "baseAsset": "BTC", "quoteAsset": "USDT"
+                }]}
+            if path == "/api/v3/account":
+                return {"canTrade": True, "permissions": ["SPOT"], "balances": []}
+            if path == "/api/v3/openOrders":
+                return []
+            raise AssertionError("unexpected exchange endpoint")
+
+        with patch.object(app, "require_admin"), \
+             patch.object(app, "db", return_value=Connection()), \
+             patch.object(app, "list_unresolved_order_intents", return_value=[]), \
+             patch.object(app, "exchange", side_effect=fake_exchange) as exchange_mock:
+            report = await app.account_reconciliation("test-admin")
+
+        self.assertTrue(report["snapshot_only"])
+        self.assertFalse(report["complete"])
+        self.assertFalse(report["order_execution_ready"])
+        self.assertEqual(report["open_order_count"], 0)
+        self.assertTrue(all(call.args[0] == "GET" for call in exchange_mock.await_args_list))
+        self.assertTrue(any(route.path == "/reconciliation/account" for route in app.app.routes))
+
+
 class ExecutionGateTests(unittest.IsolatedAsyncioTestCase):
     async def test_buy_is_blocked_before_any_exchange_request(self):
         with patch.object(app, "FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED", False), \
