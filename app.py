@@ -10,6 +10,7 @@ MODE = os.getenv("TRADING_MODE", "testnet").lower()
 SYMBOL = os.getenv("SYMBOL", "BTCUSDT").upper()
 AUTO_TRADE = os.getenv("AUTO_TRADE", "false").lower() == "true"
 LIVE_ENABLED = os.getenv("LIVE_TRADING_ENABLED", "false").lower() == "true"
+KILL_SWITCH = os.getenv("TRADING_KILL_SWITCH", "true").lower() != "false"
 ORDER_SIZE = float(os.getenv("QUOTE_ORDER_SIZE", "15"))
 MAX_DAILY_LOSS = float(os.getenv("MAX_DAILY_LOSS", "5"))
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
@@ -128,6 +129,8 @@ async def account(x_admin_token: str = Header(default="")):
 @app.post("/orders/market")
 async def market_order(order: OrderRequest, x_admin_token: str = Header(default="")):
     require_admin(x_admin_token)
+    if KILL_SWITCH:
+        raise HTTPException(423, "Trading is disabled by the master kill switch")
     if order.side.upper() not in ("BUY", "SELL"):
         raise HTTPException(400, "side must be BUY or SELL")
     if order.quote_order_qty > ORDER_SIZE:
