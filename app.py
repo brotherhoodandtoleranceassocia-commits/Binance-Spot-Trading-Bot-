@@ -11,6 +11,7 @@ from ledger import initialize_ledger, record_order_intent, update_order_intent, 
 from reconciliation import validate_paginated_order_trades, compare_order_summary, validate_recovered_order
 from accounting import calculate_sell_ledger_projection
 from booking import book_reconciled_order
+from account_reconciliation import build_account_snapshot_report
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
@@ -850,6 +851,46 @@ async def risk():
         "stop_loss_pct": str(STOP_LOSS_PCT), "take_profit_pct": str(TAKE_PROFIT_PCT),
         "open_position": get_position()
     }
+
+@app.get("/reconciliation/account")
+async def account_reconciliation(x_admin_token: str = Header(default="")):
+    """Read-only full Spot balance/open-order snapshot against local positions."""
+    require_admin(x_admin_token)
+    try:
+        with db() as con:
+            positions = [dict(row) for row in con.execute(
+                "SELECT symbol,qty,entry_price,opened_at,entry_order_id FROM position ORDER BY symbol"
+            ).fetchall()]
+            unresolved = list_unresolved_order_intents(con)
+
+        symbols = sorted({SYMBOL, *(str(row["symbol"]).upper() for row in positions)})
+        market_assets = {}
+        for symbol in symbols:
+            info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": symbol})
+            entries = info.get("symbols", [])
+            if len(entries) != 1 or entries[0].get("symbol") != symbol:
+                raise RuntimeError("market metadata unavailable for tracked symbol")
+            market_assets[symbol] = {
+                "baseAsset": entries[0]["baseAsset"],
+                "quoteAsset": entries[0]["quoteAsset"],
+            }
+
+        account_data = await exchange("GET", "/api/v3/account", signed=True)
+        open_orders = await exchange("GET", "/api/v3/openOrders", signed=True)
+        report = build_account_snapshot_report(
+            balances=account_data.get("balances", []),
+            open_orders=open_orders,
+            local_positions=positions,
+            market_assets=market_assets,
+            unresolved_intents=unresolved,
+        )
+        report["account_can_trade"] = bool(account_data.get("canTrade", False))
+        report["permissions"] = account_data.get("permissions", [])
+        return report
+    except Exception:
+        log("account_snapshot_reconciliation_failed", "read-only account snapshot failed")
+        raise HTTPException(503, "Account snapshot could not be safely reconciled; no execution was attempted")
+
 
 @app.get("/account")
 async def account(x_admin_token: str = Header(default="")):
