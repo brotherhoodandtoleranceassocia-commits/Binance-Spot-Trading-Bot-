@@ -1,4 +1,5 @@
 import os
+import asyncio
 import unittest
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
