@@ -54,7 +54,7 @@ def initialize_ledger(con):
 
 
 def record_order_intent(con, client_order_id, symbol, side, requested_amount,
-                        amount_kind, now):
+                        amount_kind, now, *, commit=True):
     if not all(str(v).strip() for v in (
         client_order_id, symbol, side, requested_amount, amount_kind
     )):
@@ -79,12 +79,13 @@ def record_order_intent(con, client_order_id, symbol, side, requested_amount,
         if actual != expected:
             raise LedgerConflict("client order id already belongs to a different order intent")
         raise LedgerConflict("client order id already exists; resubmission is blocked")
-    con.commit()
+    if commit:
+        con.commit()
     return str(client_order_id)
 
 
 def update_order_intent(con, client_order_id, status, now,
-                        exchange_order_id=None, response=None):
+                        exchange_order_id=None, response=None, *, commit=True):
     allowed = {"SUBMITTING", "UNKNOWN", "NEW", "PARTIALLY_FILLED",
                "FILLED", "CANCELED", "REJECTED", "EXPIRED"}
     if status not in allowed:
@@ -107,10 +108,11 @@ def update_order_intent(con, client_order_id, status, now,
         response_json=COALESCE(?,response_json), updated_at=? WHERE client_order_id=?""",
         (status, str(exchange_order_id) if exchange_order_id is not None else None,
          encoded, int(now), str(client_order_id)))
-    con.commit()
+    if commit:
+        con.commit()
 
 
-def mark_order_accounting_reconciled(con, client_order_id, now):
+def mark_order_accounting_reconciled(con, client_order_id, now, *, commit=True):
     """Mark only the local accounting projection complete; never changes exchange status."""
     cursor = con.execute(
         "UPDATE order_intents SET accounting_status='RECONCILED', updated_at=? "
@@ -119,10 +121,11 @@ def mark_order_accounting_reconciled(con, client_order_id, now):
     )
     if getattr(cursor, "rowcount", 0) != 1:
         raise LedgerConflict("order intent does not exist")
-    con.commit()
+    if commit:
+        con.commit()
 
 
-def insert_exchange_fills(con, symbol, side, rows, client_order_id=None):
+def insert_exchange_fills(con, symbol, side, rows, client_order_id=None, *, commit=True):
     if side not in ("BUY", "SELL") or not isinstance(rows, list) or not rows:
         raise ValueError("side and non-empty fill rows are required")
     inserted = 0
@@ -171,18 +174,20 @@ def insert_exchange_fills(con, symbol, side, rows, client_order_id=None):
             ))
             if actual != expected:
                 raise LedgerConflict("exchange trade id already exists with different fill data")
-    con.commit()
+    if commit:
+        con.commit()
     return inserted
 
 
 
-def mark_interrupted_submissions_unknown(con, now):
+def mark_interrupted_submissions_unknown(con, now, *, commit=True):
     """After process restart, never assume an interrupted submission was rejected."""
     cursor = con.execute(
         "UPDATE order_intents SET status='UNKNOWN', updated_at=? WHERE status='SUBMITTING'",
         (int(now),)
     )
-    con.commit()
+    if commit:
+        con.commit()
     return max(0, int(getattr(cursor, "rowcount", 0)))
 
 
