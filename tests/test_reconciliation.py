@@ -70,6 +70,14 @@ class OrderFillReconciliationTests(unittest.TestCase):
                 "executedQty": "1.0", "cummulativeQuoteQty": "100"
             }, aggregate)
 
+    def test_partial_order_can_be_compared_without_being_marked_complete(self):
+        aggregate = aggregate_order_trades(self.rows, 7, "BTC", "USDT")
+        result = compare_order_summary({
+            "orderId": 7, "status": "PARTIALLY_FILLED",
+            "executedQty": "1.0", "cummulativeQuoteQty": "100"
+        }, aggregate, allow_partial=True)
+        self.assertTrue(result["matched"])
+
 
 if __name__ == "__main__":
     unittest.main()
