@@ -5,6 +5,7 @@ from ledger import (
     LedgerConflict, initialize_ledger, insert_exchange_fills,
     record_order_intent, update_order_intent,
     mark_interrupted_submissions_unknown, list_unresolved_order_intents,
+    mark_order_accounting_reconciled,
 )
 
 
@@ -72,6 +73,16 @@ class DurableLedgerTests(unittest.TestCase):
         self.assertEqual(mark_interrupted_submissions_unknown(self.con, 200), 0)
         rows = list_unresolved_order_intents(self.con)
         self.assertEqual(rows[0]["status"], "PARTIALLY_FILLED")
+
+    def test_filled_exchange_order_remains_unresolved_until_accounting_complete(self):
+        record_order_intent(self.con, "bot-filled-crash", "BTCUSDT", "BUY", "15", "quote", 100)
+        update_order_intent(self.con, "bot-filled-crash", "FILLED", 110, exchange_order_id=99)
+        pending = list_unresolved_order_intents(self.con, "BTCUSDT")
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["status"], "FILLED")
+        self.assertEqual(pending[0]["accounting_status"], "PENDING")
+        mark_order_accounting_reconciled(self.con, "bot-filled-crash", 120)
+        self.assertEqual(list_unresolved_order_intents(self.con, "BTCUSDT"), [])
 
     def test_rejects_invalid_fill(self):
         fill = {"id": 9, "orderId": 55, "price": "0", "qty": "0.2",
