@@ -1,0 +1,55 @@
+name: Binance Spot Testnet read-only connectivity
+
+on:
+  push:
+    branches:
+      - testnet-validation-2026-12-05
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-testnet-readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check public Spot Testnet market endpoint
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.parse
+          import urllib.request
+
+          base = "https://testnet.binance.vision"
+          query = urllib.parse.urlencode({"symbol": "BTCUSDT"})
+          endpoints = (
+              ("/api/v3/ticker/price?" + query, ("symbol", "price")),
+              ("/api/v3/exchangeInfo?" + query, ("symbols",)),
+          )
+          for path, required in endpoints:
+              request = urllib.request.Request(
+                  base + path,
+                  headers={"User-Agent": "binance-spot-testnet-readonly-check/1.0"},
+                  method="GET",
+              )
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  if response.status != 200:
+                      raise SystemExit(f"{path}: unexpected HTTP {response.status}")
+                  payload = json.loads(response.read().decode("utf-8"))
+              if not isinstance(payload, dict):
+                  raise SystemExit(f"{path}: response is not an object")
+              missing = [key for key in required if key not in payload]
+              if missing:
+                  raise SystemExit(f"{path}: missing fields {missing}")
+              if path.startswith("/api/v3/ticker/price"):
+                  if payload["symbol"] != "BTCUSDT" or float(payload["price"]) <= 0:
+                      raise SystemExit("ticker response is invalid")
+              else:
+                  markets = payload["symbols"]
+                  if not isinstance(markets, list) or not any(
+                      item.get("symbol") == "BTCUSDT" for item in markets
+                  ):
+                      raise SystemExit("BTCUSDT missing from exchangeInfo")
+              print(f"PASS {path.split('?')[0]}: read-only Testnet response validated")
+          PY
