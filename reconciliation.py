@@ -104,3 +104,99 @@ def compare_order_summary(order, aggregate):
     if executed != fill_base or quote != fill_quote:
         raise ReconciliationError("order totals do not match complete trade fills")
     return {"matched": True, "order_id": aggregate["order_id"]}
+
+
+def validate_paginated_order_trades(
+    pages, order_id, base_asset, quote_asset, page_limit, expected_trade_count=None
+):
+    """Validate caller-supplied pages of Binance myTrades rows.
+
+    The caller must fetch each page from the exchange using the returned
+    fromId cursor and must determine has_more from the actual API response.
+    This function validates the supplied evidence; it does not perform HTTP
+    requests or independently prove that the caller fetched every page.
+    """
+    if not isinstance(pages, list) or not pages:
+        raise ReconciliationError("trade history pages are required")
+    if isinstance(page_limit, bool) or not isinstance(page_limit, int) or page_limit < 1:
+        raise ReconciliationError("page limit must be a positive integer")
+    if expected_trade_count is not None and (
+        isinstance(expected_trade_count, bool)
+        or not isinstance(expected_trade_count, int)
+        or expected_trade_count < 1
+    ):
+        raise ReconciliationError("expected trade count must be a positive integer")
+
+    all_rows = []
+    seen_ids = set()
+    previous_last_id = None
+    exhausted = False
+
+    for page_index, page in enumerate(pages):
+        if exhausted:
+            raise ReconciliationError("pages supplied after terminal page")
+        if not isinstance(page, dict):
+            raise ReconciliationError("invalid page envelope")
+        rows = page.get("trades")
+        has_more = page.get("has_more")
+        next_from_id = page.get("next_from_id")
+        if not isinstance(rows, list) or not rows:
+            raise ReconciliationError("empty or invalid trade history page")
+        if not isinstance(has_more, bool):
+            raise ReconciliationError("page exhaustion flag is required")
+        if len(rows) > page_limit:
+            raise ReconciliationError("page exceeds requested limit")
+
+        page_ids = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ReconciliationError("invalid trade row")
+            raw_id = row.get("id")
+            if isinstance(raw_id, bool):
+                raise ReconciliationError("invalid trade id")
+            try:
+                trade_id = int(raw_id)
+            except (TypeError, ValueError):
+                raise ReconciliationError("invalid trade id")
+            if str(trade_id) != str(raw_id):
+                raise ReconciliationError("invalid trade id")
+            if trade_id in seen_ids:
+                raise ReconciliationError("duplicate trade id across pages")
+            if page_ids and trade_id <= page_ids[-1]:
+                raise ReconciliationError("trade ids are not strictly increasing")
+            if previous_last_id is not None and trade_id <= previous_last_id:
+                raise ReconciliationError("page does not advance beyond previous cursor")
+            seen_ids.add(trade_id)
+            page_ids.append(trade_id)
+
+        if has_more:
+            if len(rows) != page_limit:
+                raise ReconciliationError("short page cannot claim more results")
+            if isinstance(next_from_id, bool):
+                raise ReconciliationError("invalid next page cursor")
+            try:
+                cursor = int(next_from_id)
+            except (TypeError, ValueError):
+                raise ReconciliationError("next page cursor is required")
+            if str(cursor) != str(next_from_id) or cursor <= page_ids[-1]:
+                raise ReconciliationError("next page cursor does not advance")
+        else:
+            if next_from_id is not None:
+                raise ReconciliationError("terminal page must not provide another cursor")
+            exhausted = True
+
+        previous_last_id = page_ids[-1]
+        all_rows.extend(rows)
+
+    if not exhausted:
+        raise ReconciliationError("trade history was not exhausted")
+    if expected_trade_count is not None and len(all_rows) != expected_trade_count:
+        raise ReconciliationError("trade count does not match expected count")
+
+    aggregate = aggregate_order_trades(all_rows, order_id, base_asset, quote_asset)
+    return {
+        "exhausted": True,
+        "page_count": len(pages),
+        "trade_count": len(all_rows),
+        "aggregate": aggregate,
+    }
