@@ -60,6 +60,25 @@ class SafetyTests(unittest.TestCase):
         self.assertFalse(app.candle_is_fresh(1_000_001, 1_000_000, 600))
 
 
+class MarketFilterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_zero_market_lot_step_falls_back_to_lot_size(self):
+        async def fake_exchange(method, path, params=None, signed=False):
+            self.assertEqual(path, "/api/v3/exchangeInfo")
+            return {"symbols": [{"filters": [
+                {"filterType": "MARKET_LOT_SIZE", "minQty": "0", "stepSize": "0"},
+                {"filterType": "LOT_SIZE", "minQty": "0.00001", "stepSize": "0.00001"},
+                {"filterType": "NOTIONAL", "minNotional": "5"},
+            ]}]}
+
+        with patch.object(app, "exchange", side_effect=fake_exchange):
+            step, min_qty, min_notional = await app.symbol_filters()
+
+        self.assertEqual(step, Decimal("0.00001"))
+        self.assertEqual(min_qty, Decimal("0.00001"))
+        self.assertEqual(min_notional, Decimal("5"))
+        self.assertTrue(app.buy_size_is_valid("15", "60000", step, min_qty, min_notional))
+
+
 class CommissionConversionTests(unittest.IsolatedAsyncioTestCase):
     async def test_third_asset_commission_without_fill_time_valuation_fails_closed(self):
         async def fake_exchange(method, path, params=None, signed=False):
