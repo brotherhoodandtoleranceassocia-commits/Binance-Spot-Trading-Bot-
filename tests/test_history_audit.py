@@ -26,10 +26,10 @@ class SymbolHistoryAuditTests(unittest.TestCase):
     def test_accepts_gaps_in_trade_ids_and_validates_next_inclusive_cursor(self):
         result = audit_symbol_trade_pages(
             [
-                {"from_id": 10, "trades": [trade(10), trade(13)]},
+                {"from_id": 1, "trades": [trade(10), trade(13)]},
                 {"from_id": 14, "trades": [trade(20)]},
             ],
-            symbol="BTCUSDT", requested_from_id=10, page_limit=2,
+            symbol="BTCUSDT", requested_from_id=1, page_limit=2,
             known_oldest_trade_id=8,
         )
         self.assertEqual(result["trade_count"], 3)
