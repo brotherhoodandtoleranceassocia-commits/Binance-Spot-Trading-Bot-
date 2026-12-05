@@ -89,14 +89,17 @@ def aggregate_order_trades(trades, order_id, base_asset, quote_asset):
     }
 
 
-def compare_order_summary(order, aggregate):
+def compare_order_summary(order, aggregate, allow_partial=False):
     """Compare a terminal order summary to the independently fetched fills."""
     if not isinstance(order, dict) or not isinstance(aggregate, dict):
         raise ReconciliationError("order summary and fill aggregate are required")
     if str(order.get("orderId")) != aggregate.get("order_id"):
         raise ReconciliationError("order id mismatch")
-    if order.get("status") != "FILLED":
-        raise ReconciliationError("order is not terminal FILLED")
+    accepted_statuses = {"FILLED"}
+    if allow_partial:
+        accepted_statuses.update({"PARTIALLY_FILLED", "CANCELED", "EXPIRED"})
+    if order.get("status") not in accepted_statuses:
+        raise ReconciliationError("order status is not eligible for fill comparison")
     executed = _positive_decimal(order.get("executedQty"), "executed quantity")
     quote = _positive_decimal(order.get("cummulativeQuoteQty"), "cumulative quote")
     fill_base = aggregate["base_bought"] + aggregate["base_sold"]
