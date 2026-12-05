@@ -50,6 +50,15 @@ def initialize_ledger(con):
         raw_json TEXT NOT NULL,
         PRIMARY KEY (symbol, trade_id)
     )""")
+    con.execute("""CREATE TABLE IF NOT EXISTS accounting_bookings (
+        client_order_id TEXT PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        order_id TEXT NOT NULL,
+        side TEXT NOT NULL,
+        fill_count INTEGER NOT NULL,
+        result_json TEXT NOT NULL,
+        booked_at BIGINT NOT NULL
+    )""")
     con.commit()
 
 
