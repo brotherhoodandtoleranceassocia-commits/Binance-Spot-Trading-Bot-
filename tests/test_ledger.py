@@ -4,6 +4,7 @@ import unittest
 from ledger import (
     LedgerConflict, initialize_ledger, insert_exchange_fills,
     record_order_intent, update_order_intent,
+    mark_interrupted_submissions_unknown, list_unresolved_order_intents,
 )
 
 
@@ -54,6 +55,23 @@ class DurableLedgerTests(unittest.TestCase):
         changed = dict(fill, qty="0.3", quoteQty="30")
         with self.assertRaises(LedgerConflict):
             insert_exchange_fills(self.con, "BTCUSDT", "BUY", [changed])
+
+    def test_restart_marks_inflight_submission_unknown_and_never_resubmits(self):
+        record_order_intent(self.con, "bot-crash", "BTCUSDT", "BUY", "15", "quote", 100)
+        changed = mark_interrupted_submissions_unknown(self.con, 200)
+        self.assertEqual(changed, 1)
+        rows = list_unresolved_order_intents(self.con, "BTCUSDT")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["status"], "UNKNOWN")
+        with self.assertRaises(LedgerConflict):
+            record_order_intent(self.con, "bot-crash", "BTCUSDT", "BUY", "15", "quote", 201)
+
+    def test_restart_keeps_partial_fill_unresolved(self):
+        record_order_intent(self.con, "bot-partial", "BTCUSDT", "BUY", "15", "quote", 100)
+        update_order_intent(self.con, "bot-partial", "PARTIALLY_FILLED", 110, exchange_order_id=44)
+        self.assertEqual(mark_interrupted_submissions_unknown(self.con, 200), 0)
+        rows = list_unresolved_order_intents(self.con)
+        self.assertEqual(rows[0]["status"], "PARTIALLY_FILLED")
 
     def test_rejects_invalid_fill(self):
         fill = {"id": 9, "orderId": 55, "price": "0", "qty": "0.2",
