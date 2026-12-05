@@ -443,7 +443,11 @@ async def recover_one_order_intent(intent):
         if verified["requires_fill_reconciliation"]:
             await reconcile_order_fills(order, client_id, side, allow_partial=True)
             fills_reconciled = True
-        resolved = bool(verified["resolved"] or fills_reconciled)
+        # Matching current fills does not close an order that can still execute.
+        terminal_with_fills = verified["status"] in {"FILLED", "CANCELED", "EXPIRED"}
+        resolved = bool(
+            verified["resolved"] or (terminal_with_fills and fills_reconciled)
+        )
         with db() as con:
             update_order_intent(
                 con, client_id, verified["status"], int(time.time()),
