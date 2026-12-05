@@ -332,7 +332,7 @@ async def verify_exchange_state():
                 return {"ok": False, "reason": "free exchange balance is below the tracked position"}
         return {"ok": True}
     except Exception as exc:
-        log("exchange_reconciliation_failed", repr(exc))
+        log("exchange_reconciliation_failed", type(exc).__name__)
         return {"ok": False, "reason": "exchange state could not be verified"}
 
 def order_is_fully_filled(result):
@@ -493,7 +493,7 @@ async def recover_one_order_intent(intent):
         # -2013, timeouts, incomplete fill history, and failed local booking
         # never prove non-execution or permit an automatic resubmission.
         log("order_recovery_unresolved", {
-            "client_order_id": client_id, "error": repr(exc)[:500]
+            "client_order_id": client_id, "error_type": type(exc).__name__
         })
         return {
             "client_order_id": client_id,
@@ -563,7 +563,7 @@ async def place_buy(price, reason):
             try:
                 await reconcile_order_fills(result, client_id, "BUY", allow_partial=True)
             except Exception as exc:
-                log("partial_fill_reconciliation_failed", {"side": "BUY", "error": repr(exc)})
+                log("partial_fill_reconciliation_failed", {"side": "BUY", "error_type": type(exc).__name__})
         log("order_unresolved", {"side": "BUY", "result": result})
         return {"error": "Buy order is not confirmed fully filled; reconciliation required", "exchange": result}
     reconciled = await reconcile_order_fills(result, client_id, "BUY")
@@ -629,7 +629,7 @@ async def close_position(price, reason):
             try:
                 await reconcile_order_fills(result, client_id, "SELL", allow_partial=True)
             except Exception as exc:
-                log("partial_fill_reconciliation_failed", {"side": "SELL", "error": repr(exc)})
+                log("partial_fill_reconciliation_failed", {"side": "SELL", "error_type": type(exc).__name__})
         log("order_unresolved", {"side": "SELL", "result": result})
         return {"error": "Sell order is not confirmed fully filled; position retained for reconciliation", "exchange": result}
     reconciled = await reconcile_order_fills(result, client_id, "SELL")
@@ -646,7 +646,7 @@ async def close_position(price, reason):
     except Exception as exc:
         log("position_reconciliation_required", {
             "stored_qty": pos["qty"], "executed_qty": str(executed),
-            "order_id": result.get("orderId"), "error": repr(exc),
+            "order_id": result.get("orderId"), "error_type": type(exc).__name__,
         })
         return {"error": "Sell fill could not be safely booked; reconciliation required"}
     log("auto_sell", {"reason": reason, "pnl_estimate": booked["realized_pnl"], "order": result})
@@ -694,7 +694,7 @@ async def trading_loop():
                     if outcome.get("side") == "SELL":
                         log("strategy", outcome)
         except Exception as exc:
-            log("loop_error", repr(exc))
+            log("loop_error", type(exc).__name__)
         await asyncio.sleep(POLL_SECONDS)
 
 @asynccontextmanager
