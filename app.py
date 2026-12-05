@@ -439,8 +439,11 @@ async def recover_one_order_intent(intent):
             signed=True
         )
         verified = validate_recovered_order(order, intent)
+        fills_reconciled = False
         if verified["requires_fill_reconciliation"]:
             await reconcile_order_fills(order, client_id, side, allow_partial=True)
+            fills_reconciled = True
+        resolved = bool(verified["resolved"] or fills_reconciled)
         with db() as con:
             update_order_intent(
                 con, client_id, verified["status"], int(time.time()),
@@ -449,8 +452,8 @@ async def recover_one_order_intent(intent):
         return {
             "client_order_id": client_id,
             "status": verified["status"],
-            "resolved": verified["resolved"],
-            "fills_reconciled": verified["requires_fill_reconciliation"],
+            "resolved": resolved,
+            "fills_reconciled": fills_reconciled,
         }
     except Exception as exc:
         # -2013, timeouts, and incomplete fill history never prove non-execution.
