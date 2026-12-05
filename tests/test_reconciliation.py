@@ -5,6 +5,7 @@ from reconciliation import (
     ReconciliationError,
     aggregate_order_trades,
     compare_order_summary,
+    validate_paginated_order_trades,
 )
 
 
@@ -72,3 +73,70 @@ class OrderFillReconciliationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PaginatedTradeHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = [
+            {"id": 10, "orderId": 7, "qty": "0.4", "quoteQty": "40",
+             "commission": "0.001", "commissionAsset": "BTC", "isBuyer": True},
+            {"id": 11, "orderId": 7, "qty": "0.6", "quoteQty": "60",
+             "commission": "0.1", "commissionAsset": "USDT", "isBuyer": True},
+        ]
+
+    def test_accepts_exhausted_ordered_pages_and_aggregates(self):
+        pages = [
+            {"trades": [self.rows[0]], "has_more": True, "next_from_id": 11},
+            {"trades": [self.rows[1]], "has_more": False, "next_from_id": None},
+        ]
+        result = validate_paginated_order_trades(
+            pages, 7, "BTC", "USDT", page_limit=1, expected_trade_count=2
+        )
+        self.assertTrue(result["exhausted"])
+        self.assertEqual(result["page_count"], 2)
+        self.assertEqual(result["aggregate"]["net_base_delta"], Decimal("0.999"))
+
+    def test_rejects_missing_final_page(self):
+        pages = [{"trades": [self.rows[0]], "has_more": True, "next_from_id": 11}]
+        with self.assertRaises(ReconciliationError):
+            validate_paginated_order_trades(pages, 7, "BTC", "USDT", 1)
+
+    def test_rejects_short_page_claiming_more(self):
+        pages = [{"trades": [self.rows[0]], "has_more": True, "next_from_id": 11},
+                 {"trades": [self.rows[1]], "has_more": False, "next_from_id": None}]
+        with self.assertRaises(ReconciliationError):
+            validate_paginated_order_trades(pages, 7, "BTC", "USDT", 2)
+
+    def test_rejects_non_advancing_cursor(self):
+        pages = [{"trades": [self.rows[0]], "has_more": True, "next_from_id": 10},
+                 {"trades": [self.rows[1]], "has_more": False, "next_from_id": None}]
+        with self.assertRaises(ReconciliationError):
+            validate_paginated_order_trades(pages, 7, "BTC", "USDT", 1)
+
+    def test_rejects_page_before_requested_cursor(self):
+        pages = [{"trades": [self.rows[0]], "has_more": True, "next_from_id": 11},
+                 {"trades": [dict(self.rows[1], id=10)], "has_more": False,
+                  "next_from_id": None}]
+        with self.assertRaises(ReconciliationError):
+            validate_paginated_order_trades(pages, 7, "BTC", "USDT", 1)
+
+    def test_rejects_duplicate_ids_across_pages(self):
+        pages = [{"trades": [self.rows[0]], "has_more": True, "next_from_id": 11},
+                 {"trades": [self.rows[0]], "has_more": False, "next_from_id": None}]
+        with self.assertRaises(ReconciliationError):
+            validate_paginated_order_trades(pages, 7, "BTC", "USDT", 1)
+
+    def test_rejects_trade_count_mismatch(self):
+        pages = [{"trades": self.rows, "has_more": False, "next_from_id": None}]
+        with self.assertRaises(ReconciliationError):
+            validate_paginated_order_trades(
+                pages, 7, "BTC", "USDT", 2, expected_trade_count=3
+            )
+
+    def test_rejects_pages_after_exhaustion(self):
+        pages = [
+            {"trades": [self.rows[0]], "has_more": False, "next_from_id": None},
+            {"trades": [self.rows[1]], "has_more": False, "next_from_id": None},
+        ]
+        with self.assertRaises(ReconciliationError):
+            validate_paginated_order_trades(pages, 7, "BTC", "USDT", 1)
