@@ -301,10 +301,13 @@ async def symbol_filters():
     info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": SYMBOL})
     item = info["symbols"][0]
     filters = {f["filterType"]: f for f in item["filters"]}
-    # MARKET_LOT_SIZE is the relevant filter for market orders when present.
-    lot = filters.get("MARKET_LOT_SIZE") or filters.get("LOT_SIZE")
-    step = Decimal(lot["stepSize"]) if lot else Decimal("0.000001")
-    min_qty = Decimal(lot["minQty"]) if lot else Decimal("0")
+    # Some symbols publish MARKET_LOT_SIZE with stepSize="0" and minQty="0".
+    # A zero step cannot be used for rounding; fall back to LOT_SIZE in that case.
+    market_lot = filters.get("MARKET_LOT_SIZE")
+    market_step = Decimal(str(market_lot.get("stepSize", "0"))) if market_lot else Decimal("0")
+    lot = market_lot if market_lot and market_step > 0 else filters.get("LOT_SIZE")
+    step = Decimal(str(lot["stepSize"])) if lot else Decimal("0.000001")
+    min_qty = Decimal(str(lot["minQty"])) if lot else Decimal("0")
     notional_filter = filters.get("NOTIONAL") or filters.get("MIN_NOTIONAL") or {}
     min_notional = Decimal(str(notional_filter.get("minNotional", "0")))
     return step, min_qty, min_notional
