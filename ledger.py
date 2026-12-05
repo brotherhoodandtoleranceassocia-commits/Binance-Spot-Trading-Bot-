@@ -55,17 +55,19 @@ def record_order_intent(con, client_order_id, symbol, side, requested_amount,
         raise ValueError("requested amount must be positive and finite")
     values = (str(client_order_id), str(symbol), side, str(amount),
               amount_kind, "SUBMITTING", int(now), int(now))
-    con.execute("""INSERT INTO order_intents
+    cursor = con.execute("""INSERT INTO order_intents
         (client_order_id,symbol,side,requested_amount,amount_kind,status,created_at,updated_at)
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(client_order_id) DO NOTHING""", values)
-    row = con.execute(
-        "SELECT symbol,side,requested_amount,amount_kind FROM order_intents WHERE client_order_id=?",
-        (str(client_order_id),)
-    ).fetchone()
-    expected = (str(symbol), side, str(amount), amount_kind)
-    actual = tuple(row[k] for k in ("symbol", "side", "requested_amount", "amount_kind"))
-    if actual != expected:
-        raise LedgerConflict("client order id already belongs to a different order intent")
+    if getattr(cursor, "rowcount", 0) != 1:
+        row = con.execute(
+            "SELECT symbol,side,requested_amount,amount_kind FROM order_intents WHERE client_order_id=?",
+            (str(client_order_id),)
+        ).fetchone()
+        expected = (str(symbol), side, str(amount), amount_kind)
+        actual = tuple(row[k] for k in ("symbol", "side", "requested_amount", "amount_kind"))
+        if actual != expected:
+            raise LedgerConflict("client order id already belongs to a different order intent")
+        raise LedgerConflict("client order id already exists; resubmission is blocked")
     con.commit()
     return str(client_order_id)
 
