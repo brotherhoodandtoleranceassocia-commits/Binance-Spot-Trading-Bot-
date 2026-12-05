@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from accounting import (
     AccountingError, calculate_buy_projection, calculate_sell_projection,
+    calculate_sell_ledger_projection,
 )
 
 
@@ -36,6 +37,28 @@ class AverageCostAccountingTests(unittest.TestCase):
         self.assertEqual(result["cost_removed"], Decimal("41"))
         self.assertEqual(result["net_proceeds"], Decimal("47.8"))
         self.assertEqual(result["realized_pnl"], Decimal("6.8"))
+
+    def test_sell_ledger_fields_reconcile_to_average_cost_pnl(self):
+        result = calculate_sell_ledger_projection(
+            position_qty="1", average_cost="100",
+            gross_base_sold="0.4", gross_quote_proceeds="48",
+            base_fee_qty="0.01", non_base_fee_quote="0.2",
+        )
+        self.assertEqual(result["gross_realized_pnl"], Decimal("8"))
+        self.assertEqual(result["commission_quote"], Decimal("1.2"))
+        self.assertEqual(
+            result["gross_realized_pnl"] - result["commission_quote"],
+            result["realized_pnl"],
+        )
+        self.assertEqual(result["realized_pnl"], Decimal("6.8"))
+
+    def test_sell_ledger_projection_rejects_negative_fee_adjustment(self):
+        with self.assertRaises(AccountingError):
+            calculate_sell_ledger_projection(
+                position_qty="1", average_cost="10",
+                gross_base_sold="0.1", gross_quote_proceeds="1",
+                base_fee_qty="0", non_base_fee_quote="2",
+            )
 
     def test_partial_sell_preserves_average_cost(self):
         result = calculate_sell_projection(
