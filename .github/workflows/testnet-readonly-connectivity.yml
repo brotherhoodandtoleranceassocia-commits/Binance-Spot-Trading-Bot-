@@ -14,44 +14,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Check public Spot Testnet market endpoint
+      - name: Verify Render Testnet service can read Binance market data
         run: |
           python - <<'PY'
           import json
-          import urllib.parse
           import urllib.request
 
-          base = "https://testnet.binance.vision"
-          query = urllib.parse.urlencode({"symbol": "BTCUSDT"})
-          endpoints = (
-              ("/api/v3/ticker/price?" + query, ("symbol", "price")),
-              ("/api/v3/exchangeInfo?" + query, ("symbols",)),
+          url = "https://binance-spot-trading-bot-testnet.onrender.com/market"
+          request = urllib.request.Request(
+              url,
+              headers={"User-Agent": "binance-spot-testnet-readonly-check/1.0"},
+              method="GET",
           )
-          for path, required in endpoints:
-              request = urllib.request.Request(
-                  base + path,
-                  headers={"User-Agent": "binance-spot-testnet-readonly-check/1.0"},
-                  method="GET",
-              )
-              with urllib.request.urlopen(request, timeout=15) as response:
-                  if response.status != 200:
-                      raise SystemExit(f"{path}: unexpected HTTP {response.status}")
-                  payload = json.loads(response.read().decode("utf-8"))
-              if not isinstance(payload, dict):
-                  raise SystemExit(f"{path}: response is not an object")
-              missing = [key for key in required if key not in payload]
-              if missing:
-                  raise SystemExit(f"{path}: missing fields {missing}")
-              if path.startswith("/api/v3/ticker/price"):
-                  if payload["symbol"] != "BTCUSDT" or float(payload["price"]) <= 0:
-                      raise SystemExit("ticker response is invalid")
-              else:
-                  markets = payload["symbols"]
-                  if not isinstance(markets, list) or not any(
-                      item.get("symbol") == "BTCUSDT" for item in markets
-                  ):
-                      raise SystemExit("BTCUSDT missing from exchangeInfo")
-              print(f"PASS {path.split('?')[0]}: read-only Testnet response validated")
-          PY
+          with urllib.request.urlopen(request, timeout=60) as response:
+              if response.status != 200:
+                  raise SystemExit(f"Render market probe returned HTTP {response.status}")
+              payload = json.loads(response.read().decode("utf-8"))
 
-# Read-only public endpoints only; no credentials and no order routes.
+          required = ("symbol", "price", "ema9", "ema21", "signal", "candle_close_ms")
+          missing = [key for key in required if key not in payload]
+          if missing:
+              raise SystemExit(f"Render market probe missing fields: {missing}")
+          if payload["symbol"] != "BTCUSDT":
+              raise SystemExit("Unexpected market symbol")
+          if float(payload["price"]) <= 0:
+              raise SystemExit("Invalid market price")
+          if payload["signal"] not in ("BUY", "SELL", "HOLD"):
+              raise SystemExit("Invalid strategy preview signal")
+          print("PASS: Render Testnet service returned validated BTCUSDT market data.")
+          print("PASS: market read-only check; no account or order endpoint was called.")
+          PY
