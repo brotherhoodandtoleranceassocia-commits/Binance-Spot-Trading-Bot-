@@ -26,18 +26,18 @@ from history_audit import (
 class AccountingInvariantTests(unittest.TestCase):
     def test_buy_base_fee_reduces_inventory_without_double_charging_cost(self):
         result = calculate_buy_projection("1", "100", "0.01", "2")
-        self.assertEqual(result["net_received_qty"], 0.99)
-        self.assertEqual(result["added_cost"], 102)
-        self.assertEqual(result["qty"], 0.99)
+        self.assertEqual(result["net_received_qty"], Decimal("0.99"))
+        self.assertEqual(result["added_cost"], Decimal("102"))
+        self.assertEqual(result["qty"], Decimal("0.99"))
         self.assertEqual(result["average_cost"], Decimal("102") / Decimal("0.99"))
 
     def test_buy_combines_existing_inventory_at_weighted_average(self):
         result = calculate_buy_projection(
             "1", "100", "0", "0", existing_qty="1", existing_avg_cost="80"
         )
-        self.assertEqual(result["qty"], 2)
-        self.assertEqual(result["total_cost"], 180)
-        self.assertEqual(result["average_cost"], 90)
+        self.assertEqual(result["qty"], Decimal("2"))
+        self.assertEqual(result["total_cost"], Decimal("180"))
+        self.assertEqual(result["average_cost"], Decimal("90"))
 
     def test_buy_rejects_base_fee_that_consumes_fill(self):
         with self.assertRaises(AccountingError):
@@ -50,10 +50,10 @@ class AccountingInvariantTests(unittest.TestCase):
 
     def test_sell_accounts_for_base_fee_as_inventory_consumption(self):
         result = calculate_sell_projection("2", "10", "1", "15", "0.1", "0.5")
-        self.assertEqual(result["remaining_qty"], 0.9)
-        self.assertEqual(result["cost_removed"], 11)
-        self.assertEqual(result["net_proceeds"], 14.5)
-        self.assertEqual(result["realized_pnl"], 3.5)
+        self.assertEqual(result["remaining_qty"], Decimal("0.9"))
+        self.assertEqual(result["cost_removed"], Decimal("11"))
+        self.assertEqual(result["net_proceeds"], Decimal("14.5"))
+        self.assertEqual(result["realized_pnl"], Decimal("3.5"))
 
     def test_sell_rejects_overselling_including_base_fee(self):
         with self.assertRaises(AccountingError):
