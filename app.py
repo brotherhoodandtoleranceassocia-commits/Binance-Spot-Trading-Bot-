@@ -16,9 +16,19 @@ ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 BASE_URL = "https://testnet.binance.vision" if MODE == "testnet" else "https://api.binance.com"
 API_KEY = os.getenv("BINANCE_API_KEY", "")
 API_SECRET = os.getenv("BINANCE_API_SECRET", "")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 DB = os.getenv("DATABASE_PATH", "bot.db")
+USE_POSTGRES = bool(DATABASE_URL)
+if USE_POSTGRES:
+    import psycopg
+    from psycopg.rows import tuple_row
 
 def db():
+    if USE_POSTGRES:
+        con = psycopg.connect(DATABASE_URL, connect_timeout=10, row_factory=tuple_row)
+        con.execute("CREATE TABLE IF NOT EXISTS events (id BIGSERIAL PRIMARY KEY, ts BIGINT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL)")
+        con.commit()
+        return con
     con = sqlite3.connect(DB)
     con.execute("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, ts INTEGER, kind TEXT, detail TEXT)")
     con.commit()
@@ -26,7 +36,10 @@ def db():
 
 def log(kind, detail):
     with db() as con:
-        con.execute("INSERT INTO events(ts,kind,detail) VALUES(?,?,?)", (int(time.time()), kind, str(detail)[:1000]))
+        if USE_POSTGRES:
+            con.execute("INSERT INTO events(ts,kind,detail) VALUES(%s,%s,%s)", (int(time.time()), kind, str(detail)[:1000]))
+        else:
+            con.execute("INSERT INTO events(ts,kind,detail) VALUES(?,?,?)", (int(time.time()), kind, str(detail)[:1000]))
         con.commit()
 
 def require_admin(token):
@@ -112,7 +125,10 @@ async def health():
 async def status():
     return {"mode": MODE, "symbol": SYMBOL, "auto_trade": AUTO_TRADE,
             "live_trading_enabled": LIVE_ENABLED, "order_size_limit_usdt": ORDER_SIZE,
-            "daily_loss_limit_usdt": MAX_DAILY_LOSS, "note": "Observation-only until strategy approval."}
+            "daily_loss_limit_usdt": MAX_DAILY_LOSS,
+            "database_backend": "postgresql" if USE_POSTGRES else "sqlite",
+            "database_configured": USE_POSTGRES,
+            "note": "Observation-only until strategy approval."}
 
 @app.get("/market")
 async def market():
