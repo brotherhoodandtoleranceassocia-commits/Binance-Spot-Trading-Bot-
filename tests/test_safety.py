@@ -558,3 +558,63 @@ class PublicApiSurfaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(health.json()["ok"])
         self.assertEqual(root.status_code, 302)
         self.assertEqual(root.headers.get("location"), "/dashboard")
+
+
+class StartupOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_startup_attempts_read_only_recovery_before_trading_loop(self):
+        class Connection:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        pending = [{"client_order_id": "pending-1", "status": "UNKNOWN"}]
+        snapshots = [pending, []]
+
+        def unresolved_snapshot(*args, **kwargs):
+            return snapshots.pop(0)
+
+        async def fake_loop():
+            await asyncio.sleep(3600)
+
+        with patch.object(app, "db", return_value=Connection()), \
+             patch.object(app, "mark_interrupted_submissions_unknown", return_value=0), \
+             patch.object(app, "list_unresolved_order_intents", side_effect=unresolved_snapshot), \
+             patch.object(app, "API_KEY", "test-key"), \
+             patch.object(app, "API_SECRET", "test-secret"), \
+             patch.object(app, "recover_unresolved_order_intents", new_callable=AsyncMock,
+                          return_value=[{"resolved": True}]) as recover, \
+             patch.object(app, "trading_loop", side_effect=fake_loop):
+            async with app.lifespan(app.app):
+                recover.assert_awaited_once_with()
+                self.assertEqual(app.app.state.startup_recovery_attempted, 1)
+                self.assertEqual(app.app.state.startup_recovery_resolved, 1)
+                self.assertEqual(app.app.state.unresolved_order_intents, 0)
+
+    async def test_startup_does_not_attempt_exchange_recovery_without_credentials(self):
+        class Connection:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        pending = [{"client_order_id": "pending-2", "status": "UNKNOWN"}]
+        snapshots = [pending, pending]
+
+        def unresolved_snapshot(*args, **kwargs):
+            return snapshots.pop(0)
+
+        async def fake_loop():
+            await asyncio.sleep(3600)
+
+        with patch.object(app, "db", return_value=Connection()), \
+             patch.object(app, "mark_interrupted_submissions_unknown", return_value=0), \
+             patch.object(app, "list_unresolved_order_intents", side_effect=unresolved_snapshot), \
+             patch.object(app, "API_KEY", ""), \
+             patch.object(app, "API_SECRET", ""), \
+             patch.object(app, "recover_unresolved_order_intents", new_callable=AsyncMock) as recover, \
+             patch.object(app, "trading_loop", side_effect=fake_loop):
+            async with app.lifespan(app.app):
+                recover.assert_not_awaited()
+                self.assertEqual(app.app.state.startup_recovery_attempted, 0)
+                self.assertEqual(app.app.state.unresolved_order_intents, 1)
