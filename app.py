@@ -564,26 +564,20 @@ async def place_buy(price, reason):
         log("order_unresolved", {"side": "BUY", "result": result})
         return {"error": "Buy order is not confirmed fully filled; reconciliation required", "exchange": result}
     reconciled = await reconcile_order_fills(result, client_id, "BUY")
-    fee_data = await commission_breakdown(reconciled["trades"], SYMBOL, quote / executed)
-    net_qty = executed - fee_data["base_fee_qty"]
-    # Base-asset fees reduce the received quantity; other fees add to quote cost.
-    quote_cost = quote + fee_data["total_quote"] - fee_data["base_fee_value"]
-    if net_qty <= 0 or quote_cost <= 0:
-        raise HTTPException(502, "Net filled quantity or fee-adjusted cost is invalid")
-    avg = quote_cost / net_qty
     with db() as con:
-        if DATABASE_URL:
-            con.execute("""INSERT INTO position(symbol,qty,entry_price,opened_at,entry_order_id)
-                VALUES(?,?,?,?,?) ON CONFLICT(symbol) DO UPDATE SET
-                qty=EXCLUDED.qty, entry_price=EXCLUDED.entry_price,
-                opened_at=EXCLUDED.opened_at, entry_order_id=EXCLUDED.entry_order_id""",
-                (SYMBOL, str(net_qty), str(avg), int(time.time()), str(result.get("orderId", ""))))
-        else:
-            con.execute("INSERT OR REPLACE INTO position(symbol,qty,entry_price,opened_at,entry_order_id) VALUES(?,?,?,?,?)",
-                        (SYMBOL, str(net_qty), str(avg), int(time.time()), str(result.get("orderId", ""))))
-        con.commit()
-    log("auto_buy", {"reason": reason, "order": result})
-    return {"side": "BUY", "qty": str(net_qty), "entry_price": str(avg), "order_id": result.get("orderId")}
+        booked = book_reconciled_order(
+            con, client_order_id=client_id, symbol=SYMBOL,
+            order_id=result.get("orderId"), side="BUY",
+            expected_fill_ids=[row["id"] for row in reconciled["trades"]],
+            expected_executed_qty=executed, expected_quote_qty=quote,
+            base_asset=reconciled["base_asset"], quote_asset=reconciled["quote_asset"],
+            booked_at=int(time.time()), reason=reason,
+        )
+    log("auto_buy", {"reason": reason, "order": result, "booking": booked})
+    return {
+        "side": "BUY", "qty": booked["qty"],
+        "entry_price": booked["average_price"], "order_id": result.get("orderId"),
+    }
 
 async def close_position(price, reason):
     if not FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED:
@@ -635,47 +629,30 @@ async def close_position(price, reason):
                 log("partial_fill_reconciliation_failed", {"side": "SELL", "error": repr(exc)})
         log("order_unresolved", {"side": "SELL", "result": result})
         return {"error": "Sell order is not confirmed fully filled; position retained for reconciliation", "exchange": result}
-    exit_price = quote / executed
-    entry_price = Decimal(pos["entry_price"])
     reconciled = await reconcile_order_fills(result, client_id, "SELL")
-    fee_data = await commission_breakdown(reconciled["trades"], SYMBOL, exit_price)
-    # Base-asset fees consume inventory at its average cost, not at the
-    # execution price. Only quote/third-asset fees reduce quote proceeds.
-    quote_and_other_fees = fee_data["total_quote"] - fee_data["base_fee_value"]
     try:
-        projection = calculate_sell_ledger_projection(
-            position_qty=pos["qty"],
-            average_cost=pos["entry_price"],
-            gross_base_sold=executed,
-            gross_quote_proceeds=quote,
-            base_fee_qty=fee_data["base_fee_qty"],
-            non_base_fee_quote=quote_and_other_fees,
-        )
+        with db() as con:
+            booked = book_reconciled_order(
+                con, client_order_id=client_id, symbol=SYMBOL,
+                order_id=result.get("orderId"), side="SELL",
+                expected_fill_ids=[row["id"] for row in reconciled["trades"]],
+                expected_executed_qty=executed, expected_quote_qty=quote,
+                base_asset=reconciled["base_asset"], quote_asset=reconciled["quote_asset"],
+                booked_at=int(time.time()), reason=reason,
+            )
     except Exception as exc:
         log("position_reconciliation_required", {
             "stored_qty": pos["qty"], "executed_qty": str(executed),
-            "base_fee_qty": str(fee_data["base_fee_qty"]),
-            "order_id": result.get("orderId"), "error": repr(exc)
+            "order_id": result.get("orderId"), "error": repr(exc),
         })
-        return {"error": "Sell fill could not be safely projected onto tracked inventory; reconciliation required"}
-    # Keep the existing ledger convention: gross PnL is stored separately
-    # from commissions, so daily_realized_pnl subtracts commission exactly once.
-    gross_pnl = projection["gross_realized_pnl"]
-    commission_quote = projection["commission_quote"]
-    pnl = projection["realized_pnl"]
-    remaining = projection["remaining_qty"]
-    with db() as con:
-        con.execute("INSERT INTO trades(ts,symbol,side,qty,price,realized_pnl,commission_quote,reason,order_id) VALUES(?,?,?,?,?,?,?,?,?)",
-                    (int(time.time()), SYMBOL, "SELL", str(executed), str(exit_price), str(gross_pnl),
-                     str(commission_quote), reason, str(result.get("orderId", ""))))
-        if remaining > 0:
-            con.execute("UPDATE position SET qty=? WHERE symbol=?", (str(remaining), SYMBOL))
-        else:
-            con.execute("DELETE FROM position WHERE symbol=?", (SYMBOL,))
-        con.commit()
-    log("auto_sell", {"reason": reason, "pnl_estimate": str(pnl), "order": result})
-    return {"side": "SELL", "qty": str(executed), "price": str(exit_price),
-            "estimated_realized_pnl": str(pnl), "reason": reason, "order_id": result.get("orderId")}
+        return {"error": "Sell fill could not be safely booked; reconciliation required"}
+    log("auto_sell", {"reason": reason, "pnl_estimate": booked["realized_pnl"], "order": result})
+    return {
+        "side": "SELL", "qty": booked["qty"],
+        "price": booked["average_price"],
+        "estimated_realized_pnl": booked["realized_pnl"],
+        "reason": reason, "order_id": result.get("orderId"),
+    }
 
 async def strategy_step(snapshot):
     async with trade_lock:
