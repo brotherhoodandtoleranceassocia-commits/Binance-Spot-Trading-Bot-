@@ -9,6 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 from ledger import initialize_ledger, record_order_intent, update_order_intent, insert_exchange_fills, mark_interrupted_submissions_unknown, list_unresolved_order_intents, mark_order_accounting_reconciled
 from reconciliation import validate_paginated_order_trades, compare_order_summary, validate_recovered_order
+from accounting import calculate_sell_projection
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
@@ -608,21 +609,33 @@ async def close_position(price, reason):
         return {"error": "Sell order is not confirmed fully filled; position retained for reconciliation", "exchange": result}
     exit_price = quote / executed
     entry_price = Decimal(pos["entry_price"])
-    gross_pnl = (exit_price - entry_price) * executed
     reconciled = await reconcile_order_fills(result, client_id, "SELL")
     fee_data = await commission_breakdown(reconciled["trades"], SYMBOL, exit_price)
-    commission_quote = fee_data["total_quote"]
-    pnl = net_realized_pnl(gross_pnl, commission_quote)
-    # A base-asset commission also consumes inventory; include it in the
-    # quantity removed from the local position after a partial/full sell.
-    consumed_qty = executed + fee_data["base_fee_qty"]
-    if consumed_qty > Decimal(pos["qty"]):
+    # Base-asset fees consume inventory at its average cost, not at the
+    # execution price. Only quote/third-asset fees reduce quote proceeds.
+    quote_and_other_fees = fee_data["total_quote"] - fee_data["base_fee_value"]
+    try:
+        projection = calculate_sell_projection(
+            position_qty=pos["qty"],
+            average_cost=pos["entry_price"],
+            gross_base_sold=executed,
+            gross_quote_proceeds=quote,
+            base_fee_qty=fee_data["base_fee_qty"],
+            non_base_fee_quote=quote_and_other_fees,
+        )
+    except Exception as exc:
         log("position_reconciliation_required", {
             "stored_qty": pos["qty"], "executed_qty": str(executed),
-            "base_fee_qty": str(fee_data["base_fee_qty"]), "order_id": result.get("orderId")
+            "base_fee_qty": str(fee_data["base_fee_qty"]),
+            "order_id": result.get("orderId"), "error": repr(exc)
         })
-        return {"error": "Sell fill and base-asset fee exceed stored position; reconciliation required"}
-    remaining = Decimal(pos["qty"]) - consumed_qty
+        return {"error": "Sell fill could not be safely projected onto tracked inventory; reconciliation required"}
+    # Keep the existing ledger convention: gross PnL is stored separately
+    # from commissions, so daily_realized_pnl subtracts commission exactly once.
+    gross_pnl = quote - (executed * entry_price)
+    commission_quote = gross_pnl - projection["realized_pnl"]
+    pnl = projection["realized_pnl"]
+    remaining = projection["remaining_qty"]
     with db() as con:
         con.execute("INSERT INTO trades(ts,symbol,side,qty,price,realized_pnl,commission_quote,reason,order_id) VALUES(?,?,?,?,?,?,?,?,?)",
                     (int(time.time()), SYMBOL, "SELL", str(executed), str(exit_price), str(gross_pnl),
