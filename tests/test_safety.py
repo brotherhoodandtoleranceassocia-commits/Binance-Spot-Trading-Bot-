@@ -660,7 +660,7 @@ class RecoveredOrderConsistencyTests(unittest.TestCase):
             )
 
     def test_partially_filled_order_without_execution_is_rejected(self):
-        with self.assertRaises(app.ReconciliationError):
+        with self.assertRaises(ReconciliationError):
             app.validate_recovered_order(
                 self.make_order("PARTIALLY_FILLED", "0", "0"), self.intent
             )
