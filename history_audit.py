@@ -26,7 +26,7 @@ def _trade_id(value):
 
 
 async def fetch_symbol_trade_history(
-    fetch_page, *, symbol, from_id=0, page_limit=1000, max_pages=1000
+    fetch_page, *, symbol, from_id=0, page_limit=1000, max_pages=100
 ):
     """Fetch all pages from a caller-provided read-only myTrades function.
 
