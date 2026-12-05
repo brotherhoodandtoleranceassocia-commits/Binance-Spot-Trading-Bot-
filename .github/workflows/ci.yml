@@ -1,7 +1,7 @@
 name: Python safety checks
 on:
   push:
-    branches: [safety-audit-2026-12-05]
+    branches: [safety-audit-2026-12-05, fix-favicon-404-2026-12-05]
   pull_request:
     branches: [production-foundation]
 jobs:
