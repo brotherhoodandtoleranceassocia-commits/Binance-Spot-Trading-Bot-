@@ -16,9 +16,10 @@ class DurableLedgerTests(unittest.TestCase):
     def tearDown(self):
         self.con.close()
 
-    def test_order_intent_is_idempotent(self):
+    def test_reused_client_id_blocks_resubmission(self):
         record_order_intent(self.con, "bot-1", "BTCUSDT", "BUY", "15", "quote", 100)
-        record_order_intent(self.con, "bot-1", "BTCUSDT", "BUY", "15", "quote", 101)
+        with self.assertRaises(LedgerConflict):
+            record_order_intent(self.con, "bot-1", "BTCUSDT", "BUY", "15", "quote", 101)
         count = self.con.execute("SELECT COUNT(*) AS n FROM order_intents").fetchone()["n"]
         self.assertEqual(count, 1)
 
