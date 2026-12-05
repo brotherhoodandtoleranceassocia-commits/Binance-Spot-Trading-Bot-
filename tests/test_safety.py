@@ -440,3 +440,20 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ApiDocumentationHardeningTests(unittest.TestCase):
+    def test_interactive_docs_and_openapi_are_disabled(self):
+        self.assertIsNone(app.app.docs_url)
+        self.assertIsNone(app.app.redoc_url)
+        self.assertIsNone(app.app.openapi_url)
+        paths = {route.path for route in app.app.routes}
+        self.assertNotIn("/docs", paths)
+        self.assertNotIn("/redoc", paths)
+        self.assertNotIn("/openapi.json", paths)
+
+    def test_root_redirects_to_health_when_docs_are_disabled(self):
+        import asyncio
+        response = asyncio.run(app.home())
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["location"], "/health")
