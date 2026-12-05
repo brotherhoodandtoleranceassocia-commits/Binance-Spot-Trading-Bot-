@@ -111,7 +111,7 @@ async def health():
 @app.get("/status")
 async def status():
     return {"mode": MODE, "symbol": SYMBOL, "auto_trade": AUTO_TRADE,
-            "live_trading_enabled": LIVE_ENABLED, "order_size_limit_usdt": ORDER_SIZE,
+            "live_trading_enabled": LIVE_ENABLED, "trading_kill_switch": KILL_SWITCH, "order_size_limit_usdt": ORDER_SIZE,
             "daily_loss_limit_usdt": MAX_DAILY_LOSS, "note": "Observation-only until strategy approval."}
 
 @app.get("/market")
