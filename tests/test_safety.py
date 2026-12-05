@@ -501,3 +501,41 @@ class ExchangeErrorRedactionTests(unittest.IsolatedAsyncioTestCase):
             "exchange_error", {"status_code": 401, "binance_code": -2015}
         )
         self.assertNotIn(sensitive, str(log_mock.call_args))
+
+
+class PublicApiSurfaceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_docs_and_openapi_are_not_exposed_over_http(self):
+        transport = app.httpx.ASGITransport(app=app.app)
+        async with app.httpx.AsyncClient(
+            transport=transport, base_url="http://test", follow_redirects=False
+        ) as client:
+            for path in ("/docs", "/redoc", "/openapi.json"):
+                with self.subTest(path=path):
+                    response = await client.get(path)
+                    self.assertEqual(response.status_code, 404)
+
+    async def test_sensitive_read_endpoints_reject_requests_without_admin_token(self):
+        transport = app.httpx.ASGITransport(app=app.app)
+        async with app.httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            for path in (
+                "/health/database", "/status", "/readiness",
+                "/strategy/preview", "/risk", "/account",
+                "/reconciliation/account", "/orders/unresolved",
+            ):
+                with self.subTest(path=path):
+                    response = await client.get(path)
+                    self.assertEqual(response.status_code, 401)
+
+    async def test_health_is_public_and_root_redirects_to_health(self):
+        transport = app.httpx.ASGITransport(app=app.app)
+        async with app.httpx.AsyncClient(
+            transport=transport, base_url="http://test", follow_redirects=False
+        ) as client:
+            health = await client.get("/health")
+            root = await client.get("/")
+        self.assertEqual(health.status_code, 200)
+        self.assertTrue(health.json()["ok"])
+        self.assertEqual(root.status_code, 302)
+        self.assertEqual(root.headers.get("location"), "/health")
