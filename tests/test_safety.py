@@ -308,8 +308,34 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
         update.assert_called_once()
         self.assertEqual(result["status"], "FILLED")
         self.assertTrue(result["fills_reconciled"])
-        self.assertFalse(result["resolved"] is False)
+        self.assertTrue(result["resolved"])
 
+    async def test_partially_filled_order_stays_unresolved_after_current_fills_match(self):
+        intent = {
+            "client_order_id": "bot-partial-recovery", "symbol": "BTCUSDT",
+            "side": "BUY", "status": "UNKNOWN",
+        }
+        order = {
+            "clientOrderId": "bot-partial-recovery", "symbol": "BTCUSDT",
+            "side": "BUY", "orderId": 78, "status": "PARTIALLY_FILLED",
+            "executedQty": "0.005", "cummulativeQuoteQty": "250",
+        }
+        class DummyConnection:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+        with patch.object(app, "exchange", new_callable=AsyncMock, return_value=order) as exchange_mock:
+            with patch.object(app, "reconcile_order_fills", new_callable=AsyncMock) as fills:
+                with patch.object(app, "db", return_value=DummyConnection()):
+                    with patch.object(app, "update_order_intent") as update:
+                        result = await app.recover_one_order_intent(intent)
+        fills.assert_awaited_once_with(order, "bot-partial-recovery", "BUY", allow_partial=True)
+        update.assert_called_once()
+        self.assertEqual(result["status"], "PARTIALLY_FILLED")
+        self.assertTrue(result["fills_reconciled"])
+        self.assertFalse(result["resolved"])
+        exchange_mock.assert_awaited_once()
 
 if __name__ == "__main__":
     unittest.main()
