@@ -686,8 +686,8 @@ def readiness_report(database_probe_ok=False):
     durable_storage_configured = bool(DATABASE_URL) or DB.startswith("/var/data/")
     blockers = [
         "full Binance order, fill, commission, balance, and local-ledger reconciliation is not implemented",
-        "partial-fill recovery and restart-safe order lifecycle reconciliation are not implemented",
-        "unresolved order intents are not automatically recovered and reconciled after restart",
+        "automatic exchange-side resolution of UNKNOWN and partially filled orders after restart is not implemented",
+        "local position and PnL recovery is not yet transactionally rebuilt from the complete exchange fill ledger",
         "account-wide balance reconciliation, including manual or external trades, is not implemented",
         "extended Testnet validation has not been verified",
         "monitoring and operator alerts have not been verified",
@@ -847,3 +847,15 @@ async def trades(x_admin_token: str = Header(default="")):
     with db() as con:
         rows = con.execute("SELECT * FROM trades ORDER BY id DESC LIMIT 100").fetchall()
     return [dict(row) for row in rows]
+
+
+@app.get("/orders/unresolved")
+async def unresolved_orders(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with db() as con:
+        rows = list_unresolved_order_intents(con, SYMBOL)
+    return {
+        "count": len(rows),
+        "orders": rows,
+        "note": "Read-only recovery view. No order is resubmitted or modified by this endpoint."
+    }
