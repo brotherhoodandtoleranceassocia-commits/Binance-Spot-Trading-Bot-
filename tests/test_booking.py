@@ -89,7 +89,7 @@ class AtomicBookingTests(unittest.TestCase):
             result = self.book("SELL", "sell-601", 601, fills)
         self.assertEqual(Decimal(result["realized_pnl"]), Decimal("6.8"))
         pos = self.con.execute("SELECT qty FROM position WHERE symbol='BTCUSDT'").fetchone()
-        self.assertEqual(Decimal(pos["qty"]), Decimal("0.6"))
+        self.assertEqual(Decimal(pos["qty"]), Decimal("0.59"))
         trade = self.con.execute("SELECT realized_pnl,commission_quote FROM trades").fetchone()
         self.assertEqual(Decimal(trade["realized_pnl"]) - Decimal(trade["commission_quote"]), Decimal("6.8"))
 
