@@ -1,10 +1,12 @@
-"""Read-only validation for paginated Binance Spot account trade history.
+"""Read-only validation and retrieval for paginated Binance Spot trade history.
 
-This module validates evidence supplied by a caller. It performs no HTTP,
-database writes, booking, or exchange order actions. Exhausting pagination
-proves only that the requested symbol query reached its end; it does not prove
-that the starting cursor covered the symbol's entire lifetime or the account.
+The fetcher accepts an injected read-only page function. It performs no direct
+HTTP, database writes, booking, or exchange order actions. Exhausting
+pagination from fromId=0 is not proof of lifetime retention or account-wide
+coverage.
 """
+
+import inspect
 
 
 class HistoryAuditError(ValueError):
@@ -21,6 +23,49 @@ def _trade_id(value):
     if str(parsed) != str(value) or parsed < 0:
         raise HistoryAuditError("invalid trade id")
     return parsed
+
+
+async def fetch_symbol_trade_history(
+    fetch_page, *, symbol, from_id=0, page_limit=1000, max_pages=1000
+):
+    """Fetch all pages from a caller-provided read-only myTrades function.
+
+    fetch_page receives (symbol, from_id, limit) and must return one decoded
+    Binance response page. The caller owns transport/authentication. No writes
+    or order endpoints are called here.
+    """
+    market = str(symbol or "").strip().upper()
+    if not market:
+        raise HistoryAuditError("symbol is required")
+    if isinstance(page_limit, bool) or not isinstance(page_limit, int) or not 1 <= page_limit <= 1000:
+        raise HistoryAuditError("page limit must be between 1 and 1000")
+    if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+        raise HistoryAuditError("max pages must be positive")
+    cursor = _trade_id(from_id)
+    pages = []
+    for _ in range(max_pages):
+        response = fetch_page(market, cursor, page_limit)
+        if inspect.isawaitable(response):
+            response = await response
+        if not isinstance(response, list) or len(response) > page_limit:
+            raise HistoryAuditError("invalid exchange trade history response")
+        pages.append({"from_id": cursor, "trades": response})
+        if len(response) < page_limit:
+            break
+        last_id = _trade_id(response[-1].get("id") if isinstance(response[-1], dict) else None)
+        cursor = last_id + 1
+    else:
+        raise HistoryAuditError("trade history page safety limit reached before exhaustion")
+
+    report = audit_symbol_trade_pages(
+        pages, symbol=market, requested_from_id=from_id,
+        page_limit=page_limit, max_pages=max_pages,
+    )
+    report["query_started_at_from_id"] = _trade_id(from_id)
+    report["lifetime_coverage_proven"] = False
+    report["account_history_complete"] = False
+    report["writes_performed"] = False
+    return report
 
 
 def audit_symbol_trade_pages(
