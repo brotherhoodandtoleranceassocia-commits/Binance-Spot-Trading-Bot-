@@ -723,12 +723,28 @@ async def lifespan(app):
     # Convert it to UNKNOWN and require reconciliation; never retry it automatically.
     with db() as con:
         interrupted = mark_interrupted_submissions_unknown(con, int(time.time()))
+        unresolved_before_recovery = list_unresolved_order_intents(con, SYMBOL)
+
+    # Resolve existing intents using signed GET requests only. Recovery never
+    # resubmits an order; ambiguous, open, or partially-filled orders remain
+    # unresolved and therefore continue to block all new execution.
+    recovery_results = []
+    if unresolved_before_recovery and API_KEY and API_SECRET:
+        recovery_results = await recover_unresolved_order_intents()
+
+    with db() as con:
         unresolved = list_unresolved_order_intents(con, SYMBOL)
     app.state.interrupted_order_intents = interrupted
+    app.state.startup_recovery_attempted = len(recovery_results)
+    app.state.startup_recovery_resolved = sum(
+        1 for item in recovery_results if item.get("resolved")
+    )
     app.state.unresolved_order_intents = len(unresolved)
-    if interrupted or unresolved:
+    if interrupted or unresolved_before_recovery:
         log("startup_recovery_required", {
             "interrupted_submissions_marked_unknown": interrupted,
+            "recovery_attempted": len(recovery_results),
+            "recovery_resolved": app.state.startup_recovery_resolved,
             "unresolved_order_intents": len(unresolved)
         })
     task = asyncio.create_task(trading_loop())
