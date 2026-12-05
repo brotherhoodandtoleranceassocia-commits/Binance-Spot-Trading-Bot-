@@ -8,6 +8,7 @@ os.environ.setdefault("TRADING_KILL_SWITCH", "true")
 os.environ.setdefault("AUTO_TRADE", "false")
 
 import app
+from reconciliation import ReconciliationError
 
 
 class SafetyTests(unittest.TestCase):
@@ -653,7 +654,7 @@ class RecoveredOrderConsistencyTests(unittest.TestCase):
         }
 
     def test_rejected_order_with_execution_is_rejected_as_inconsistent(self):
-        with self.assertRaises(app.ReconciliationError):
+        with self.assertRaises(ReconciliationError):
             app.validate_recovered_order(
                 self.make_order("REJECTED", "0.001", "60"), self.intent
             )
