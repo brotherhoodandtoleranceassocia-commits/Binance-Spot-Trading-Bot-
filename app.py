@@ -12,6 +12,7 @@ from reconciliation import validate_paginated_order_trades, compare_order_summar
 from accounting import calculate_sell_ledger_projection
 from booking import book_reconciled_order
 from account_reconciliation import build_account_snapshot_report
+from history_audit import fetch_symbol_trade_history, HistoryAuditError
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
@@ -851,6 +852,40 @@ async def risk():
         "stop_loss_pct": str(STOP_LOSS_PCT), "take_profit_pct": str(TAKE_PROFIT_PCT),
         "open_position": get_position()
     }
+
+@app.get("/reconciliation/history/{symbol}")
+async def symbol_history_reconciliation(symbol: str, x_admin_token: str = Header(default="")):
+    """Read-only Binance myTrades pagination audit for one explicitly named symbol."""
+    require_admin(x_admin_token)
+    market = str(symbol or "").upper()
+    if not 5 <= len(market) <= 20 or not market.isalnum():
+        raise HTTPException(400, "Invalid trading symbol")
+    if not API_KEY or not API_SECRET:
+        raise HTTPException(503, "Read-only Binance API credentials are not configured")
+
+    async def fetch_page(request_symbol, from_id, limit):
+        return await exchange(
+            "GET", "/api/v3/myTrades",
+            {"symbol": request_symbol, "fromId": from_id, "limit": limit},
+            signed=True,
+        )
+
+    try:
+        report = await fetch_symbol_trade_history(
+            fetch_page, symbol=market, from_id=0, page_limit=1000, max_pages=1000
+        )
+        report["requested_endpoint"] = "GET /api/v3/myTrades"
+        report["symbol_query_only"] = True
+        report["account_history_complete"] = False
+        report["order_execution_ready"] = False
+        return report
+    except HistoryAuditError as exc:
+        log("symbol_history_audit_incomplete", f"{market}: {str(exc)[:200]}")
+        raise HTTPException(503, "Symbol trade history audit is incomplete; no writes were performed")
+    except Exception:
+        log("symbol_history_audit_failed", f"{market}: read-only history request failed")
+        raise HTTPException(503, "Symbol trade history could not be safely audited; no writes were performed")
+
 
 @app.get("/reconciliation/account")
 async def account_reconciliation(x_admin_token: str = Header(default="")):
