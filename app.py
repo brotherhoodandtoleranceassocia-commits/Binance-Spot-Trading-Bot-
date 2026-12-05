@@ -676,6 +676,8 @@ def readiness_report(database_probe_ok=False):
     blockers = [
         "full Binance order, fill, commission, balance, and local-ledger reconciliation is not implemented",
         "partial-fill recovery and restart-safe order lifecycle reconciliation are not implemented",
+        "unresolved order intents are not automatically recovered and reconciled after restart",
+        "account-wide balance reconciliation, including manual or external trades, is not implemented",
         "extended Testnet validation has not been verified",
         "monitoring and operator alerts have not been verified",
         "final security and release review is pending",
