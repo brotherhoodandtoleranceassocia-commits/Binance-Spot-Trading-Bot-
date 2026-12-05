@@ -631,3 +631,42 @@ class StartupOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 recover.assert_not_awaited()
                 self.assertEqual(app.app.state.startup_recovery_attempted, 0)
                 self.assertEqual(app.app.state.unresolved_order_intents, 1)
+
+
+class RecoveredOrderConsistencyTests(unittest.TestCase):
+    def setUp(self):
+        self.intent = {
+            "client_order_id": "recover-consistency-1",
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+        }
+
+    def make_order(self, status, executed, quote):
+        return {
+            "clientOrderId": self.intent["client_order_id"],
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "orderId": 9901,
+            "status": status,
+            "executedQty": executed,
+            "cummulativeQuoteQty": quote,
+        }
+
+    def test_rejected_order_with_execution_is_rejected_as_inconsistent(self):
+        with self.assertRaises(app.ReconciliationError):
+            app.validate_recovered_order(
+                self.make_order("REJECTED", "0.001", "60"), self.intent
+            )
+
+    def test_partially_filled_order_without_execution_is_rejected(self):
+        with self.assertRaises(app.ReconciliationError):
+            app.validate_recovered_order(
+                self.make_order("PARTIALLY_FILLED", "0", "0"), self.intent
+            )
+
+    def test_valid_canceled_order_with_partial_execution_requires_fill_reconciliation(self):
+        result = app.validate_recovered_order(
+            self.make_order("CANCELED", "0.001", "60"), self.intent
+        )
+        self.assertTrue(result["requires_fill_reconciliation"])
+        self.assertFalse(result["terminal_without_fills"])
