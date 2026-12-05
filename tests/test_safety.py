@@ -484,7 +484,7 @@ class ApiDocumentationHardeningTests(unittest.TestCase):
         import asyncio
         response = asyncio.run(app.home())
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers["location"], "/health")
+        self.assertEqual(response.headers["location"], "/dashboard")
 
 
 class ExchangeErrorRedactionTests(unittest.IsolatedAsyncioTestCase):
@@ -557,4 +557,4 @@ class PublicApiSurfaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(health.status_code, 200)
         self.assertTrue(health.json()["ok"])
         self.assertEqual(root.status_code, 302)
-        self.assertEqual(root.headers.get("location"), "/health")
+        self.assertEqual(root.headers.get("location"), "/dashboard")
