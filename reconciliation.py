@@ -241,8 +241,12 @@ def validate_recovered_order(order, intent):
         raise ReconciliationError("exchange order totals are internally inconsistent")
     if status == "FILLED" and executed <= 0:
         raise ReconciliationError("filled order has no executed quantity")
-    if status in {"PARTIALLY_FILLED", "NEW"} and executed > 0 and status == "NEW":
+    if status == "PARTIALLY_FILLED" and executed <= 0:
+        raise ReconciliationError("partially filled order has no executed quantity")
+    if status == "NEW" and executed > 0:
         raise ReconciliationError("NEW order unexpectedly reports executed quantity")
+    if status == "REJECTED" and executed > 0:
+        raise ReconciliationError("rejected order unexpectedly reports executed quantity")
 
     terminal_no_fill = status in {"CANCELED", "REJECTED", "EXPIRED"} and executed == 0
     return {
