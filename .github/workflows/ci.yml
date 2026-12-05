@@ -3,7 +3,7 @@ on:
   push:
     branches: [safety-audit-2026-12-05]
   pull_request:
-    branches: [main]
+    branches: [production-foundation]
 jobs:
   test:
     runs-on: ubuntu-latest
