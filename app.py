@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 import httpx
 import psycopg
 from psycopg.rows import dict_row
-from ledger import initialize_ledger, record_order_intent, update_order_intent, insert_exchange_fills
+from ledger import initialize_ledger, record_order_intent, update_order_intent, insert_exchange_fills, mark_interrupted_submissions_unknown, list_unresolved_order_intents
 from reconciliation import validate_paginated_order_trades, compare_order_summary
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
@@ -625,7 +625,18 @@ async def trading_loop():
 
 @asynccontextmanager
 async def lifespan(app):
-    db().close()
+    # Any SUBMITTING intent at process start may have reached Binance before a crash.
+    # Convert it to UNKNOWN and require reconciliation; never retry it automatically.
+    with db() as con:
+        interrupted = mark_interrupted_submissions_unknown(con, int(time.time()))
+        unresolved = list_unresolved_order_intents(con, SYMBOL)
+    app.state.interrupted_order_intents = interrupted
+    app.state.unresolved_order_intents = len(unresolved)
+    if interrupted or unresolved:
+        log("startup_recovery_required", {
+            "interrupted_submissions_marked_unknown": interrupted,
+            "unresolved_order_intents": len(unresolved)
+        })
     task = asyncio.create_task(trading_loop())
     yield
     task.cancel()
@@ -737,6 +748,15 @@ async def readiness():
     except Exception:
         probe_ok = False
     report = readiness_report(probe_ok)
+    try:
+        with db() as con:
+            unresolved = list_unresolved_order_intents(con, SYMBOL)
+        report["unresolved_order_intents"] = len(unresolved)
+        if unresolved:
+            report["blockers"].append("unresolved exchange order intents require manual reconciliation")
+    except Exception:
+        report["unresolved_order_intents"] = None
+        report["blockers"].append("unresolved order-intent state could not be read")
     return report
 
 
