@@ -37,6 +37,8 @@ def calculate_buy_projection(gross_base_qty, gross_quote_cost,
     old_avg = _amount(existing_avg_cost, "existing average cost", allow_zero=True)
     if old_qty == 0 and old_avg != 0:
         raise AccountingError("average cost cannot exist without inventory")
+    if old_qty > 0 and old_avg <= 0:
+        raise AccountingError("existing inventory must have a positive average cost")
     net_received = gross_base - base_fee
     if net_received <= 0:
         raise AccountingError("base commission consumes the entire buy fill")
