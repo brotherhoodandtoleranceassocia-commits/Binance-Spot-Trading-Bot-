@@ -178,8 +178,8 @@ def validate_paginated_order_trades(
                 cursor = int(next_from_id)
             except (TypeError, ValueError):
                 raise ReconciliationError("next page cursor is required")
-            if str(cursor) != str(next_from_id) or cursor <= page_ids[-1]:
-                raise ReconciliationError("next page cursor does not advance")
+            if str(cursor) != str(next_from_id) or cursor != page_ids[-1] + 1:
+                raise ReconciliationError("next page cursor must continue immediately after the last trade id")
         else:
             if next_from_id is not None:
                 raise ReconciliationError("terminal page must not provide another cursor")
