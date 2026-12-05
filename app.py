@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 import httpx
 import psycopg
 from psycopg.rows import dict_row
-from ledger import initialize_ledger
+from ledger import initialize_ledger, record_order_intent, update_order_intent
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
@@ -344,6 +344,29 @@ def order_is_fully_filled(result):
         return False
 
 
+def persist_order_intent(client_order_id, side, amount, amount_kind):
+    with db() as con:
+        record_order_intent(
+            con, client_order_id, SYMBOL, side, amount, amount_kind, int(time.time())
+        )
+
+
+def persist_order_response(client_order_id, result):
+    raw_status = str(result.get("status", "UNKNOWN")).upper()
+    allowed = {"NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "REJECTED", "EXPIRED"}
+    status = raw_status if raw_status in allowed else "UNKNOWN"
+    with db() as con:
+        update_order_intent(
+            con, client_order_id, status, int(time.time()),
+            exchange_order_id=result.get("orderId"), response=result
+        )
+
+
+def mark_order_uncertain(client_order_id):
+    with db() as con:
+        update_order_intent(con, client_order_id, "UNKNOWN", int(time.time()))
+
+
 async def place_buy(price, reason):
     if not FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED:
         return {"blocked": "full exchange reconciliation is not implemented"}
@@ -368,6 +391,7 @@ async def place_buy(price, reason):
                            "price": str(price), "min_qty": str(min_qty), "min_notional": str(min_notional)})
         return {"skipped": "buy size is below Binance market-order minimum"}
     client_id = "bot-buy-" + str(int(time.time() * 1000))
+    persist_order_intent(client_id, "BUY", ORDER_SIZE, "quote")
     try:
         result = await exchange("POST", "/api/v3/order", {
             "symbol": SYMBOL, "side": "BUY", "type": "MARKET",
@@ -379,8 +403,10 @@ async def place_buy(price, reason):
                 "symbol": SYMBOL, "origClientOrderId": client_id
             }, signed=True)
         except Exception:
+            mark_order_uncertain(client_id)
             log("order_uncertain", {"client_order_id": client_id, "side": "BUY"})
             return {"error": "Buy result uncertain; manual reconciliation required", "client_order_id": client_id}
+    persist_order_response(client_id, result)
     status = result.get("status")
     executed = Decimal(str(result.get("executedQty", "0")))
     quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
@@ -428,6 +454,7 @@ async def close_position(price, reason):
         log("position_dust", {"qty": str(qty), "reason": reason})
         return {"skipped": "position below exchange minimum; manual review required"}
     client_id = "bot-sell-" + str(int(time.time() * 1000))
+    persist_order_intent(client_id, "SELL", qty, "base")
     try:
         result = await exchange("POST", "/api/v3/order", {
             "symbol": SYMBOL, "side": "SELL", "type": "MARKET",
@@ -439,8 +466,10 @@ async def close_position(price, reason):
                 "symbol": SYMBOL, "origClientOrderId": client_id
             }, signed=True)
         except Exception:
+            mark_order_uncertain(client_id)
             log("order_uncertain", {"client_order_id": client_id, "side": "SELL"})
             return {"error": "Sell result uncertain; position retained for reconciliation", "client_order_id": client_id}
+    persist_order_response(client_id, result)
     status = result.get("status")
     executed = Decimal(str(result.get("executedQty", "0")))
     quote = Decimal(str(result.get("cummulativeQuoteQty", "0")))
