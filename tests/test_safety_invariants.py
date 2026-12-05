@@ -4,6 +4,7 @@ Run with: python -m unittest discover -s tests -v
 These tests use only local fixtures; they never connect to Binance or place orders.
 """
 import unittest
+from decimal import Decimal
 
 from accounting import (
     AccountingError,
@@ -28,7 +29,7 @@ class AccountingInvariantTests(unittest.TestCase):
         self.assertEqual(result["net_received_qty"], 0.99)
         self.assertEqual(result["added_cost"], 102)
         self.assertEqual(result["qty"], 0.99)
-        self.assertEqual(result["average_cost"], 102 / 0.99)
+        self.assertEqual(result["average_cost"], Decimal("102") / Decimal("0.99"))
 
     def test_buy_combines_existing_inventory_at_weighted_average(self):
         result = calculate_buy_projection(
