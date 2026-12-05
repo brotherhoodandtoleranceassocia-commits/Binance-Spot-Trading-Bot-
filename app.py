@@ -413,8 +413,15 @@ async def reconcile_order_fills(order_result, client_order_id, side):
     checked = validate_paginated_order_trades(
         pages, order_id, base_asset, quote_asset, page_limit
     )
-    compare_order_summary(order_result, checked["aggregate"])
+    if str(order_result.get("symbol", "")).upper() != SYMBOL:
+        raise HTTPException(502, "Order symbol does not match configured market")
+    if str(order_result.get("side", "")).upper() != side:
+        raise HTTPException(502, "Order side does not match requested side")
     trades = [row for page in pages for row in page["trades"]]
+    expected_buyer = side == "BUY"
+    if any(row.get("isBuyer") is not expected_buyer for row in trades):
+        raise HTTPException(502, "Trade history contains a fill with the wrong side")
+    compare_order_summary(order_result, checked["aggregate"])
     with db() as con:
         insert_exchange_fills(con, SYMBOL, side, trades, client_order_id)
     return {"aggregate": checked["aggregate"], "trades": trades}
