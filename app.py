@@ -937,15 +937,15 @@ async def account_history_coverage(max_symbols: int = 10, x_admin_token: str = H
                     signed=True,
                 )
 
+            queried.append(market)
             report = await fetch_symbol_trade_history(
                 fetch_page, symbol=market, from_id=0, page_limit=1000, max_pages=100
             )
-            queried.append(market)
             results.append({"symbol": market, "status": "pagination_exhausted",
                             "history_queried": True, "audit": report})
         except Exception:
             results.append({"symbol": market, "status": "audit_failed_or_incomplete",
-                            "history_queried": False, "writes_performed": False})
+                            "history_queried": market in queried, "writes_performed": False})
 
     return {
         "source_scope": "symbols found in local positions, trades, order intents, fills, plus configured SYMBOL",
