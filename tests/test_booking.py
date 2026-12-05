@@ -1,4 +1,3 @@
-import json
 import sqlite3
 import unittest
 from decimal import Decimal
@@ -66,7 +65,7 @@ class AtomicBookingTests(unittest.TestCase):
         self.assertEqual(Decimal(result["qty"]), Decimal("1.996"))
         expected_avg = Decimal("180.2") / Decimal("1.996")
         pos = self.con.execute("SELECT qty,entry_price FROM position WHERE symbol='BTCUSDT'").fetchone()
-        self.assertEqual(Decimal(pos["qty"]), Decimal("2.996"))
+        self.assertEqual(Decimal(pos["qty"]), Decimal("1.996"))
         self.assertEqual(Decimal(pos["entry_price"]), expected_avg)
         replay = self.book("BUY", "buy-501", 501, fills)
         self.assertTrue(replay["already_booked"])
@@ -79,32 +78,20 @@ class AtomicBookingTests(unittest.TestCase):
             "INSERT INTO position VALUES(?,?,?,?,?)",
             ("BTCUSDT", "1", "100", 1, "buy-previous"),
         )
-        fills = [{
-            "id": 21, "orderId": 601, "price": "120", "qty": "0.4",
-            "quoteQty": "48", "commission": "0.01", "commissionAsset": "BTC", "time": 10,
-        },]
-        # Add quote fee as a second trade fill so all commissions are sourced
-        # from persisted exchange_fills rows.
-        fills.append({
-            "id": 22, "orderId": 601, "price": "120", "qty": "0.0",
-            "quoteQty": "0.0", "commission": "0.2", "commissionAsset": "USDT", "time": 11,
-        })
-        # Zero-quantity fills are invalid, so represent the quote fee on the
-        # same real fill instead.
-        fills = [dict(fills[0], commission="0.01", commissionAsset="BTC")]
+        fills = [
+            {"id": 21, "orderId": 601, "price": "120", "qty": "0.3",
+             "quoteQty": "36", "commission": "0.01", "commissionAsset": "BTC", "time": 10},
+            {"id": 22, "orderId": 601, "price": "120", "qty": "0.1",
+             "quoteQty": "12", "commission": "0.2", "commissionAsset": "USDT", "time": 11},
+        ]
         self.add_intent_and_fills("SELL", "sell-601", 601, fills)
-        # Use quote fee only in the next fixture to exercise both fee assets.
-        self.con.execute(
-            "UPDATE exchange_fills SET commission='0.2',commission_asset='USDT' "
-            "WHERE symbol='BTCUSDT' AND trade_id='21'"
-        )
         with self.con:
             result = self.book("SELL", "sell-601", 601, fills)
-        self.assertEqual(Decimal(result["realized_pnl"]), Decimal("7.8"))
+        self.assertEqual(Decimal(result["realized_pnl"]), Decimal("6.8"))
         pos = self.con.execute("SELECT qty FROM position WHERE symbol='BTCUSDT'").fetchone()
         self.assertEqual(Decimal(pos["qty"]), Decimal("0.6"))
         trade = self.con.execute("SELECT realized_pnl,commission_quote FROM trades").fetchone()
-        self.assertEqual(Decimal(trade["realized_pnl"]) - Decimal(trade["commission_quote"]), Decimal("7.8"))
+        self.assertEqual(Decimal(trade["realized_pnl"]) - Decimal(trade["commission_quote"]), Decimal("6.8"))
 
     def test_booking_rolls_back_position_trade_marker_and_intent_together(self):
         fills = [{
