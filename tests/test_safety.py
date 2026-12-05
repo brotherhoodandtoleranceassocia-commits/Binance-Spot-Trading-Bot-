@@ -296,18 +296,25 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 return self
             def __exit__(self, *args):
                 return False
+        fill_result = {
+            "trades": [{"id": 1001}], "base_asset": "BTC", "quote_asset": "USDT",
+        }
         with patch.object(app, "exchange", new_callable=AsyncMock, return_value=order), \
-             patch.object(app, "reconcile_order_fills", new_callable=AsyncMock) as fills, \
+             patch.object(app, "reconcile_order_fills", new_callable=AsyncMock, return_value=fill_result) as fills, \
+             patch.object(app, "book_reconciled_order", return_value={"already_booked": False}) as book, \
              patch.object(app, "db", return_value=DummyConnection()), \
              patch.object(app, "update_order_intent") as update:
             result = await app.recover_one_order_intent(intent)
         fills.assert_awaited_once_with(order, "bot-recovery-test", "BUY", allow_partial=True)
         update.assert_called_once()
         self.assertEqual(update.call_args.args[2], "FILLED")
+        self.assertFalse(update.call_args.kwargs["commit"])
+        book.assert_called_once()
+        self.assertEqual(book.call_args.kwargs["expected_fill_ids"], [1001])
         self.assertEqual(result["status"], "FILLED")
         self.assertTrue(result["fills_reconciled"])
-        self.assertFalse(result["resolved"])
-        self.assertFalse(result["local_accounting_reconciled"])
+        self.assertTrue(result["resolved"])
+        self.assertTrue(result["local_accounting_reconciled"])
 
     async def test_partially_filled_order_stays_unresolved_after_current_fills_match(self):
         intent = {
