@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 import httpx
 import psycopg
 from psycopg.rows import dict_row
-from ledger import initialize_ledger, record_order_intent, update_order_intent, insert_exchange_fills, mark_interrupted_submissions_unknown, list_unresolved_order_intents
+from ledger import initialize_ledger, record_order_intent, update_order_intent, insert_exchange_fills, mark_interrupted_submissions_unknown, list_unresolved_order_intents, mark_order_accounting_reconciled
 from reconciliation import validate_paginated_order_trades, compare_order_summary, validate_recovered_order
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
@@ -443,26 +443,23 @@ async def recover_one_order_intent(intent):
         if verified["requires_fill_reconciliation"]:
             await reconcile_order_fills(order, client_id, side, allow_partial=True)
             fills_reconciled = True
-        # Exchange fill matching is not local position/PnL booking. Keep any
-        # order with fills unresolved until an idempotent accounting projection
-        # has been implemented and verified. Never hide it as terminal here.
+        # Exchange status is immutable evidence; accounting completion is a
+        # separate durable state. A crash after FILLED must remain recoverable.
         has_fills = verified["requires_fill_reconciliation"]
-        ledger_status = (
-            "UNKNOWN" if has_fills and verified["status"] in {"FILLED", "CANCELED", "REJECTED", "EXPIRED"}
-            else verified["status"]
-        )
         resolved = bool(verified["resolved"] and not has_fills)
         with db() as con:
             update_order_intent(
-                con, client_id, ledger_status, int(time.time()),
+                con, client_id, verified["status"], int(time.time()),
                 exchange_order_id=verified["order_id"], response=order
             )
+            if resolved:
+                mark_order_accounting_reconciled(con, client_id, int(time.time()))
         return {
             "client_order_id": client_id,
             "status": verified["status"],
             "resolved": resolved,
             "fills_reconciled": fills_reconciled,
-            "local_accounting_reconciled": False if has_fills else None,
+            "local_accounting_reconciled": resolved,
         }
     except Exception as exc:
         # -2013, timeouts, and incomplete fill history never prove non-execution.
