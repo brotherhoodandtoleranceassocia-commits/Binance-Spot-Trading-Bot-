@@ -230,24 +230,10 @@ async def commission_breakdown(fills, symbol, fallback_price):
     except Exception as exc:
         raise HTTPException(502, "Cannot resolve market assets for commission accounting") from exc
 
-    async def conversion_rate(asset):
-        direct = asset + quote_asset
-        reverse = quote_asset + asset
-        try:
-            ticker = await exchange("GET", "/api/v3/ticker/price", {"symbol": direct})
-            rate = Decimal(str(ticker["price"]))
-            if rate <= 0:
-                raise ValueError("non-positive conversion rate")
-            return rate
-        except Exception:
-            try:
-                ticker = await exchange("GET", "/api/v3/ticker/price", {"symbol": reverse})
-                rate = Decimal(str(ticker["price"]))
-                if rate <= 0:
-                    raise ValueError("non-positive reverse conversion rate")
-                return Decimal("1") / rate
-            except Exception as exc:
-                raise HTTPException(502, "Cannot value commission asset " + asset) from exc
+    # Binance myTrades reports the fee asset and amount, but not a historical
+    # conversion price for third-asset commissions. A live ticker would value
+    # the fee at recovery time, not fill time, and can corrupt cost basis/PnL.
+    # Fail closed until a trusted fill-time valuation source is integrated.
 
     total_quote = Decimal("0")
     base_fee_qty = Decimal("0")
@@ -269,7 +255,10 @@ async def commission_breakdown(fills, symbol, fallback_price):
             base_fee_value += fee * fill_price
             total_quote += fee * fill_price
         else:
-            total_quote += fee * await conversion_rate(asset)
+            raise HTTPException(
+                503,
+                "Third-asset commission lacks trusted fill-time valuation; accounting blocked"
+            )
     return {
         "total_quote": total_quote,
         "base_fee_qty": base_fee_qty,
