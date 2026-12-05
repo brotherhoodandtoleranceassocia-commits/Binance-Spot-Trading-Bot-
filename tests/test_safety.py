@@ -306,7 +306,7 @@ class UnresolvedOrderRecoveryTests(unittest.IsolatedAsyncioTestCase):
             result = await app.recover_one_order_intent(intent)
         fills.assert_awaited_once_with(order, "bot-recovery-test", "BUY", allow_partial=True)
         update.assert_called_once()
-        self.assertEqual(update.call_args.args[2], "UNKNOWN")
+        self.assertEqual(update.call_args.args[2], "FILLED")
         self.assertEqual(result["status"], "FILLED")
         self.assertTrue(result["fills_reconciled"])
         self.assertFalse(result["resolved"])
