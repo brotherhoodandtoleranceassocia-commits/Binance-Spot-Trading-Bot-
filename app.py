@@ -7,7 +7,8 @@ from contextlib import asynccontextmanager
 import httpx
 import psycopg
 from psycopg.rows import dict_row
-from ledger import initialize_ledger, record_order_intent, update_order_intent
+from ledger import initialize_ledger, record_order_intent, update_order_intent, insert_exchange_fills
+from reconciliation import validate_paginated_order_trades, compare_order_summary
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
@@ -367,6 +368,58 @@ def mark_order_uncertain(client_order_id):
         update_order_intent(con, client_order_id, "UNKNOWN", int(time.time()))
 
 
+async def reconcile_order_fills(order_result, client_order_id, side):
+    """Fetch every Binance myTrades page for one order and persist fills once."""
+    if not isinstance(order_result, dict) or not order_result.get("orderId"):
+        raise HTTPException(502, "Exchange order ID is missing; reconciliation blocked")
+    order_id = order_result["orderId"]
+    info = await exchange("GET", "/api/v3/exchangeInfo", {"symbol": SYMBOL})
+    market = info["symbols"][0]
+    base_asset, quote_asset = market["baseAsset"], market["quoteAsset"]
+    page_limit = 1000
+    pages = []
+    cursor = None
+
+    for _ in range(100):
+        params = {"symbol": SYMBOL, "orderId": order_id, "limit": page_limit}
+        if cursor is not None:
+            params["fromId"] = cursor
+        rows = await exchange("GET", "/api/v3/myTrades", params, signed=True)
+        if not isinstance(rows, list):
+            raise HTTPException(502, "Invalid Binance trade-history response")
+        if not rows:
+            if not pages:
+                raise HTTPException(502, "No Binance fills found for filled order")
+            pages[-1]["has_more"] = False
+            pages[-1]["next_from_id"] = None
+            break
+
+        has_more = len(rows) == page_limit
+        next_cursor = None
+        if has_more:
+            try:
+                next_cursor = int(rows[-1]["id"]) + 1
+            except (KeyError, TypeError, ValueError):
+                raise HTTPException(502, "Invalid trade ID in Binance history")
+        pages.append({
+            "trades": rows, "has_more": has_more, "next_from_id": next_cursor
+        })
+        if not has_more:
+            break
+        cursor = next_cursor
+    else:
+        raise HTTPException(502, "Trade history pagination safety limit reached")
+
+    checked = validate_paginated_order_trades(
+        pages, order_id, base_asset, quote_asset, page_limit
+    )
+    compare_order_summary(order_result, checked["aggregate"])
+    trades = [row for page in pages for row in page["trades"]]
+    with db() as con:
+        insert_exchange_fills(con, SYMBOL, side, trades, client_order_id)
+    return {"aggregate": checked["aggregate"], "trades": trades}
+
+
 async def place_buy(price, reason):
     if not FULL_EXCHANGE_RECONCILIATION_IMPLEMENTED:
         return {"blocked": "full exchange reconciliation is not implemented"}
@@ -413,7 +466,8 @@ async def place_buy(price, reason):
     if not order_is_fully_filled(result):
         log("order_unresolved", {"side": "BUY", "result": result})
         return {"error": "Buy order is not confirmed filled; reconciliation required", "exchange": result}
-    fee_data = await commission_breakdown(result.get("fills", []), SYMBOL, quote / executed)
+    reconciled = await reconcile_order_fills(result, client_id, "BUY")
+    fee_data = await commission_breakdown(reconciled["trades"], SYMBOL, quote / executed)
     net_qty = executed - fee_data["base_fee_qty"]
     # Base-asset fees reduce the received quantity; other fees add to quote cost.
     quote_cost = quote + fee_data["total_quote"] - fee_data["base_fee_value"]
@@ -479,7 +533,8 @@ async def close_position(price, reason):
     exit_price = quote / executed
     entry_price = Decimal(pos["entry_price"])
     gross_pnl = (exit_price - entry_price) * executed
-    fee_data = await commission_breakdown(result.get("fills", []), SYMBOL, exit_price)
+    reconciled = await reconcile_order_fills(result, client_id, "SELL")
+    fee_data = await commission_breakdown(reconciled["trades"], SYMBOL, exit_price)
     commission_quote = fee_data["total_quote"]
     pnl = net_realized_pnl(gross_pnl, commission_quote)
     # A base-asset commission also consumes inventory; include it in the
