@@ -93,3 +93,11 @@
 - The endpoint always reports `ready=false` and `order_execution_ready=false`; it cannot enable trading or submit orders.
 - Database configuration is reported separately from the live probe result. A passing probe alone does not prove Neon is configured on the deployed Render service or that restart recovery works.
 - Added regression tests for the permanently fail-closed readiness result and missing/unverified durable storage.
+
+
+## Current-head clarification (2026-12-05)
+- The historical sections above describe earlier commits and are retained as an audit trail; their branch names, test counts, and statements about pending CI are not current deployment facts.
+- Current reviewed safety branch: `safety-audit-2026-12-05`; current reviewed HEAD: `a2f1e5fbd452d57a128bfdf749042a7056cf402b`.
+- GitHub Actions for that exact HEAD completed successfully: the Python safety-check workflow ran `compileall` and `python -m unittest discover -s tests -v`; the Python validation workflow completed compilation and application import/route validation.
+- Passing CI validates the checked code paths only. It does not establish Neon connectivity from Render, persistent restart recovery, Binance account reconciliation, Testnet endurance, profitability, or readiness for live execution.
+- The hard-coded full-reconciliation gate remains false; automated BUY/SELL and manual market orders remain blocked. No deployment or exchange order was performed by this audit update.
