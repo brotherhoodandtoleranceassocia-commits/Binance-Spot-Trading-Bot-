@@ -86,7 +86,6 @@ def aggregate_order_trades(trades, order_id, base_asset, quote_asset):
         "base_commission": base_fee,
         "quote_commission": quote_fee,
         "net_base_delta": net_base_delta,
-        "complete_for_order": True,
     }
 
 
