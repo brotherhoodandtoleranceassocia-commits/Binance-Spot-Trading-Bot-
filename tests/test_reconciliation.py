@@ -113,6 +113,14 @@ class PaginatedTradeHistoryTests(unittest.TestCase):
         with self.assertRaises(ReconciliationError):
             validate_paginated_order_trades(pages, 7, "BTC", "USDT", 1)
 
+    def test_rejects_cursor_that_skips_trade_ids(self):
+        pages = [
+            {"trades": [self.rows[0]], "has_more": True, "next_from_id": 15},
+            {"trades": [self.rows[1]], "has_more": False, "next_from_id": None},
+        ]
+        with self.assertRaises(ReconciliationError):
+            validate_paginated_order_trades(pages, 7, "BTC", "USDT", 1)
+
     def test_rejects_page_before_requested_cursor(self):
         pages = [{"trades": [self.rows[0]], "has_more": True, "next_from_id": 11},
                  {"trades": [dict(self.rows[1], id=10)], "has_more": False,
