@@ -16,7 +16,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("لوحة مراقبة للقراءة فقط", body)
         self.assertIn("/market", body)
-        self.assertIn("/readiness", body)
+        self.assertIn("'readiness'", body)
         self.assertNotIn("/orders/market", body)
         self.assertNotIn("localStorage", body)
 
