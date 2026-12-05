@@ -327,6 +327,24 @@ class OrderFillStatusTests(unittest.TestCase):
         }))
 
 
+
+
+class SensitiveReadRouteAuthTests(unittest.TestCase):
+    def test_sensitive_read_routes_require_admin_header(self):
+        protected_paths = {
+            "/health/database", "/status", "/readiness",
+            "/strategy/preview", "/risk",
+        }
+        routes = {route.path: route for route in app.app.routes if hasattr(route, "dependant")}
+        for path in protected_paths:
+            with self.subTest(path=path):
+                self.assertIn(path, routes)
+                header_names = {
+                    parameter.name for parameter in routes[path].dependant.header_params
+                }
+                self.assertIn("x_admin_token", header_names)
+
+
 class ReadinessReportTests(unittest.TestCase):
     def test_readiness_never_claims_order_execution_ready(self):
         report = app.readiness_report(database_probe_ok=True)
