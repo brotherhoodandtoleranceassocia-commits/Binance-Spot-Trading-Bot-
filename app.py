@@ -10,6 +10,7 @@ from psycopg.rows import dict_row
 from ledger import initialize_ledger, record_order_intent, update_order_intent, insert_exchange_fills, mark_interrupted_submissions_unknown, list_unresolved_order_intents, mark_order_accounting_reconciled
 from reconciliation import validate_paginated_order_trades, compare_order_summary, validate_recovered_order
 from accounting import calculate_sell_ledger_projection
+from booking import book_reconciled_order
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
@@ -422,11 +423,14 @@ async def reconcile_order_fills(order_result, client_order_id, side, allow_parti
     compare_order_summary(order_result, checked["aggregate"], allow_partial=allow_partial)
     with db() as con:
         insert_exchange_fills(con, SYMBOL, side, trades, client_order_id)
-    return {"aggregate": checked["aggregate"], "trades": trades}
+    return {
+        "aggregate": checked["aggregate"], "trades": trades,
+        "base_asset": base_asset, "quote_asset": quote_asset,
+    }
 
 
 async def recover_one_order_intent(intent):
-    """Resolve one durable intent using Binance read-only order and fill APIs."""
+    """Resolve and atomically book a terminal order using read-only exchange evidence."""
     client_id = str(intent.get("client_order_id", ""))
     symbol = str(intent.get("symbol", "")).upper()
     side = str(intent.get("side", "")).upper()
@@ -437,30 +441,54 @@ async def recover_one_order_intent(intent):
             signed=True
         )
         verified = validate_recovered_order(order, intent)
-        fills_reconciled = False
+        fill_result = None
         if verified["requires_fill_reconciliation"]:
-            await reconcile_order_fills(order, client_id, side, allow_partial=True)
-            fills_reconciled = True
-        # Exchange status is immutable evidence; accounting completion is a
-        # separate durable state. A crash after FILLED must remain recoverable.
-        has_fills = verified["requires_fill_reconciliation"]
-        resolved = bool(verified["resolved"] and not has_fills)
+            fill_result = await reconcile_order_fills(
+                order, client_id, side, allow_partial=True
+            )
+
+        terminal_status = verified["status"] in {"FILLED", "CANCELED", "EXPIRED"}
+        resolved = bool(verified["terminal_without_fills"])
         with db() as con:
             update_order_intent(
                 con, client_id, verified["status"], int(time.time()),
-                exchange_order_id=verified["order_id"], response=order
+                exchange_order_id=verified["order_id"], response=order,
+                commit=False,
             )
-            if resolved:
-                mark_order_accounting_reconciled(con, client_id, int(time.time()))
+            if fill_result is not None and terminal_status:
+                booked = book_reconciled_order(
+                    con,
+                    client_order_id=client_id,
+                    symbol=symbol,
+                    order_id=verified["order_id"],
+                    side=side,
+                    expected_fill_ids=[row["id"] for row in fill_result["trades"]],
+                    expected_executed_qty=verified["executed_qty"],
+                    expected_quote_qty=verified["cumulative_quote_qty"],
+                    base_asset=fill_result["base_asset"],
+                    quote_asset=fill_result["quote_asset"],
+                    booked_at=int(time.time()),
+                    reason="recovered_exchange_order",
+                )
+                resolved = True
+            elif resolved:
+                mark_order_accounting_reconciled(
+                    con, client_id, int(time.time()), commit=False
+                )
+                booked = None
+            else:
+                booked = None
         return {
             "client_order_id": client_id,
             "status": verified["status"],
             "resolved": resolved,
-            "fills_reconciled": fills_reconciled,
+            "fills_reconciled": fill_result is not None,
             "local_accounting_reconciled": resolved,
+            "booking": booked,
         }
     except Exception as exc:
-        # -2013, timeouts, and incomplete fill history never prove non-execution.
+        # -2013, timeouts, incomplete fill history, and failed local booking
+        # never prove non-execution or permit an automatic resubmission.
         log("order_recovery_unresolved", {
             "client_order_id": client_id, "error": repr(exc)[:500]
         })
@@ -468,7 +496,7 @@ async def recover_one_order_intent(intent):
             "client_order_id": client_id,
             "status": str(intent.get("status", "UNKNOWN")),
             "resolved": False,
-            "error": "Exchange result or fill history could not be conclusively reconciled",
+            "error": "Exchange result, fill history, or atomic accounting could not be conclusively reconciled",
         }
 
 
