@@ -8,7 +8,7 @@ import httpx
 import psycopg
 from psycopg.rows import dict_row
 from ledger import initialize_ledger, record_order_intent, update_order_intent, insert_exchange_fills, mark_interrupted_submissions_unknown, list_unresolved_order_intents
-from reconciliation import validate_paginated_order_trades, compare_order_summary
+from reconciliation import validate_paginated_order_trades, compare_order_summary, validate_recovered_order
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
@@ -425,6 +425,53 @@ async def reconcile_order_fills(order_result, client_order_id, side, allow_parti
     with db() as con:
         insert_exchange_fills(con, SYMBOL, side, trades, client_order_id)
     return {"aggregate": checked["aggregate"], "trades": trades}
+
+
+async def recover_one_order_intent(intent):
+    """Resolve one durable intent using Binance read-only order and fill APIs."""
+    client_id = str(intent.get("client_order_id", ""))
+    symbol = str(intent.get("symbol", "")).upper()
+    side = str(intent.get("side", "")).upper()
+    try:
+        order = await exchange(
+            "GET", "/api/v3/order",
+            {"symbol": symbol, "origClientOrderId": client_id},
+            signed=True
+        )
+        verified = validate_recovered_order(order, intent)
+        if verified["requires_fill_reconciliation"]:
+            await reconcile_order_fills(order, client_id, side, allow_partial=True)
+        with db() as con:
+            update_order_intent(
+                con, client_id, verified["status"], int(time.time()),
+                exchange_order_id=verified["order_id"], response=order
+            )
+        return {
+            "client_order_id": client_id,
+            "status": verified["status"],
+            "resolved": verified["resolved"],
+            "fills_reconciled": verified["requires_fill_reconciliation"],
+        }
+    except Exception as exc:
+        # -2013, timeouts, and incomplete fill history never prove non-execution.
+        log("order_recovery_unresolved", {
+            "client_order_id": client_id, "error": repr(exc)[:500]
+        })
+        return {
+            "client_order_id": client_id,
+            "status": str(intent.get("status", "UNKNOWN")),
+            "resolved": False,
+            "error": "Exchange result or fill history could not be conclusively reconciled",
+        }
+
+
+async def recover_unresolved_order_intents():
+    with db() as con:
+        intents = list_unresolved_order_intents(con, SYMBOL)
+    results = []
+    for intent in intents:
+        results.append(await recover_one_order_intent(intent))
+    return results
 
 
 async def place_buy(price, reason):
@@ -847,6 +894,21 @@ async def trades(x_admin_token: str = Header(default="")):
     with db() as con:
         rows = con.execute("SELECT * FROM trades ORDER BY id DESC LIMIT 100").fetchall()
     return [dict(row) for row in rows]
+
+
+@app.post("/orders/reconcile")
+async def reconcile_unresolved_orders(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    # Binance calls are read-only; only the local recovery ledger is updated.
+    # This endpoint never creates, cancels, or resubmits exchange orders.
+    results = await recover_unresolved_order_intents()
+    return {
+        "checked": len(results),
+        "resolved": sum(1 for item in results if item["resolved"]),
+        "unresolved": sum(1 for item in results if not item["resolved"]),
+        "results": results,
+        "note": "No exchange order was submitted, canceled, or retried.",
+    }
 
 
 @app.get("/orders/unresolved")
