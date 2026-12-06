@@ -32,6 +32,14 @@ Strategy and risk settings:
 - `TAKE_PROFIT_PCT=2.0`
 - `POLL_SECONDS=60`
 
+## Operator panel
+- `GET /operator`: authenticated operator UI (enter the admin token in the page).
+- `GET /operator/api/status`: protected runtime, market, readiness, and read-only non-zero balance snapshot.
+- `POST /operator/api/stop`: persistently disables the operator execution gate.
+- `POST /operator/api/start`: enables the gate only if all live-mode, durable-storage, credential, and reconciliation gates pass. It currently refuses to start because full exchange/account reconciliation is not implemented.
+- The trading loop now requires both `AUTO_TRADE=true` and the persisted operator enable flag. The default remains stopped.
+- This panel does not remove the code-level execution gate or enable real-money trading. Do not deploy live until the reconciliation work and independent release checks are complete.
+
 ## API
 - `GET /health`: health check.
 - `GET /status`: mode, strategy, risk settings, and current position.

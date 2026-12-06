@@ -709,7 +709,8 @@ async def trading_loop():
         try:
             snap = await market_snapshot()
             log("market", snap)
-            if AUTO_TRADE and not TRADING_KILL_SWITCH and (MODE == "testnet" or LIVE_ENABLED):
+            operator_enabled = state_get("operator_enabled", "false").lower() == "true"
+            if AUTO_TRADE and operator_enabled and not TRADING_KILL_SWITCH and (MODE == "testnet" or LIVE_ENABLED):
                 # One decision per completed 5-minute candle; persist the marker across restarts.
                 candle = snap["candle_close_ms"]
                 stored_candle = int(state_get("last_strategy_candle", "0"))
@@ -764,6 +765,12 @@ async def lifespan(app):
         pass
 
 app = FastAPI(title="Binance Spot Trading Bot", version="2.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+# Operator controls are separated from the trading engine. The panel can stop
+# execution at any time; start remains fail-closed until readiness is audited.
+from operator_panel import router as operator_router
+app.include_router(operator_router)
+
 
 
 @app.get("/favicon.ico", include_in_schema=False)
